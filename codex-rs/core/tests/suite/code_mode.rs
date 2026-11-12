@@ -8411,6 +8411,7 @@ text(JSON.stringify({
                     collaboration_mode: Some(CollaborationMode {
                         mode: ModeKind::Default,
                         settings: Settings {
+                            model_routing: Default::default(),
                             model: test.session_configured.model.clone(),
                             reasoning_effort: None,
                             developer_instructions: None,
@@ -8773,6 +8774,7 @@ text(
                 collaboration_mode: Some(CollaborationMode {
                     mode: ModeKind::Default,
                     settings: Settings {
+                        model_routing: Default::default(),
                         model: test.session_configured.model.clone(),
                         reasoning_effort: None,
                         developer_instructions: None,

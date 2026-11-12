@@ -116,6 +116,8 @@ impl McpToolContext {
 
 /// Input supplied when the host starts executing one tool call.
 pub struct ToolStartInput<'a> {
+    /// Immutable model metadata captured by the request that issued this tool.
+    pub model_info: &'a codex_protocol::openai_models::ModelInfo,
     /// Final serving assessment for the unchanged action, including its code cell's value.
     /// When present, replaces asynchronous scoring; it does not grant execution permission.
     pub serving_assessment: Option<bool>,

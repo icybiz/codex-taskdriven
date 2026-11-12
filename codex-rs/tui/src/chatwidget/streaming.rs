@@ -435,9 +435,10 @@ impl ChatWidget {
 
     /// Handle completion of an `AgentMessage` turn item.
     ///
-    /// Commentary completion sets a deferred restore flag so the status row
-    /// returns once stream queues are idle. Final-answer completion (or absent
-    /// phase for legacy models) clears the flag to preserve historical behavior.
+    /// Commentary and partial-answer completion set a deferred restore flag so
+    /// the status row returns once stream queues are idle. Final-answer
+    /// completion (or absent phase for legacy models) clears the flag to
+    /// preserve historical behavior.
     pub(super) fn on_agent_message_item_completed(
         &mut self,
         item: AgentMessageItem,
@@ -456,6 +457,15 @@ impl ChatWidget {
         }
         let parsed = parse_assistant_markdown(&message, self.config.cwd.as_path());
         let questions = item.questions.as_deref().unwrap_or_default();
+        if !from_replay && !parsed.visible_markdown.is_empty() {
+            let role = match &item.phase {
+                Some(MessagePhase::Commentary) => PlainTranscriptRole::CodexCommentary,
+                Some(MessagePhase::PartialAnswer) => PlainTranscriptRole::CodexPartial,
+                Some(MessagePhase::FinalAnswer) => PlainTranscriptRole::CodexFinal,
+                None => PlainTranscriptRole::Codex,
+            };
+            self.record_plain_transcript_entry(role, &parsed.visible_markdown);
+        }
         if (from_replay || !questions.is_empty())
             && self.stream_controller.is_none()
             && !parsed.visible_markdown.is_empty()

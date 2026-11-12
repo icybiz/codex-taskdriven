@@ -41,6 +41,7 @@ pub(crate) async fn notify_tool_start(
     for contributor in contributors {
         contributor
             .on_tool_start(ToolStartInput {
+                model_info: &invocation.step_context.settings.model_info,
                 serving_assessment: invocation
                     .step_context
                     .serving_assessment

@@ -10,6 +10,7 @@ use codex_rollout::RolloutItem;
 
 #[derive(Debug, PartialEq, Eq)]
 pub(super) struct PersistedResumeSettings {
+    pub(super) model_routing: codex_protocol::config_types::ModelRouting,
     pub(super) approval_policy: AskForApproval,
     pub(super) approvals_reviewer: Option<ApprovalsReviewer>,
     pub(super) active_permission_profile: Option<ActivePermissionProfile>,
@@ -42,6 +43,7 @@ impl PersistedResumeSettings {
 impl From<&ThreadSettingsSnapshot> for PersistedResumeSettings {
     fn from(settings: &ThreadSettingsSnapshot) -> Self {
         Self {
+            model_routing: settings.collaboration_mode.settings.model_routing,
             approval_policy: settings.approval_policy,
             approvals_reviewer: Some(settings.approvals_reviewer),
             active_permission_profile: settings.active_permission_profile.clone(),
@@ -68,12 +70,42 @@ pub(super) fn latest_owned_thread_settings(
 }
 
 fn latest_persisted_resume_settings(history: &[RolloutItem]) -> Option<PersistedResumeSettings> {
+    // A later context snapshot of an older turn must not resurrect automation
+    // after the thread selected fixed routing.
+    let model_routing = history
+        .iter()
+        .rev()
+        .find_map(|item| match item {
+            RolloutItem::EventMsg(EventMsg::ThreadSettingsApplied(event))
+                if event.thread_id.is_none() =>
+            {
+                Some(
+                    event
+                        .thread_settings
+                        .collaboration_mode
+                        .settings
+                        .model_routing,
+                )
+            }
+            _ => None,
+        })
+        .or_else(|| {
+            history.iter().rev().find_map(|item| match item {
+                RolloutItem::TurnContext(context) => context
+                    .collaboration_mode
+                    .as_ref()
+                    .map(|mode| mode.settings.model_routing),
+                _ => None,
+            })
+        })
+        .unwrap_or_default();
     history
         .iter()
         .enumerate()
         .rev()
         .find_map(|(index, item)| match item {
             RolloutItem::TurnContext(turn_context) => Some(PersistedResumeSettings {
+                model_routing,
                 approval_policy: turn_context.approval_policy,
                 approvals_reviewer: turn_context.approvals_reviewer.or_else(|| {
                     history[..index].iter().rev().find_map(|item| match item {
@@ -92,6 +124,7 @@ fn latest_persisted_resume_settings(history: &[RolloutItem]) -> Option<Persisted
                 // its raw filesystem grants may belong to another thread or executor.
                 let settings = &event.thread_settings;
                 Some(PersistedResumeSettings {
+                    model_routing,
                     approval_policy: settings.approval_policy,
                     approvals_reviewer: Some(settings.approvals_reviewer),
                     active_permission_profile: settings.active_permission_profile.clone(),
