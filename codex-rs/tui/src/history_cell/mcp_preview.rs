@@ -80,29 +80,29 @@ impl McpToolCallCell {
             match result {
                 Ok(result) => {
                     for block in result.content.iter().rev() {
-                        let output = if self.result_kind() == McpResultKind::NodeRepl
+                        let output: Cow<'_, str> = if self.result_kind() == McpResultKind::NodeRepl
                             && status == Some(true)
                             && let Some(text) = block.text()
                         {
                             if text.starts_with("Script completed\n")
                                 && let Some((_, output)) = text.split_once("\nOutput:\n")
                             {
-                                Cow::Borrowed(output)
+                                Cow::Owned(output.to_owned())
                             } else if let Ok(output) =
-                                serde_json::from_str::<NodeReplExecOutput>(text)
+                                serde_json::from_str::<NodeReplExecOutput>(&text)
                                 && output.exit_code == 0
                             {
                                 Cow::Owned(output.output)
                             } else {
-                                Cow::Borrowed(block.render_full())
+                                Cow::Owned(block.render_full().to_string())
                             }
                         } else {
-                            Cow::Borrowed(block.render_full())
+                            Cow::Owned(block.render_full().to_string())
                         };
                         push_tail(&mut details, &output);
                         // A code-mode image can also carry text; its marker precedes that output.
                         if block.is_image
-                            && block.text().is_some()
+                            && block.has_text()
                             && details.len() < DETAIL_PREVIEW_LINES
                         {
                             details.push_front("Returned image".to_owned());

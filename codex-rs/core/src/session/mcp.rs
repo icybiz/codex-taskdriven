@@ -1031,17 +1031,35 @@ async fn review_guardian_mcp_elicitation(
     let approval_context = call_id
         .and_then(|call_id| session.mcp_tool_approval_metadata(&request.server_key, call_id));
     let step_settings = turn_context.next_step_settings.load_full();
-    let reviewer = approval_context.as_ref().map_or_else(
-        || step_settings.approvals_reviewer(),
-        |context| context.review_context.approvals_reviewer,
-    );
+    let captured_context = approval_context.as_ref().and_then(|context| {
+        let invocation = context.invocation.as_ref()?;
+        (invocation.server == request.server_name
+            && context.review_context.turn().sub_id == turn_context.sub_id)
+            .then(|| context.review_context.clone())
+    });
+    let mut review_context = match captured_context {
+        Some(context) => context,
+        None if turn_context
+            .config
+            .features
+            .enabled(Feature::StepModelSwitching) =>
+        {
+            return Ok(None);
+        }
+        None => crate::guardian::GuardianReviewContext::from_resolved_settings(
+            Arc::clone(&turn_context),
+            &step_settings,
+            &turn_context.initial_environments,
+            /*reviewed_action_root_turn_id*/ None,
+        ),
+    };
 
     let is_js_preflight = request.elicitation.meta().is_some_and(|meta| {
         metadata_str(meta, MCP_ELICITATION_TOOL_NAME_KEY) == Some("js")
             && metadata_str(meta, MCP_ELICITATION_CONNECTOR_ID_KEY) == Some("node_repl")
     });
     // User approval skips ordinary CUA checks, not separate sensitive requests.
-    let user_cua_execution = reviewer == ApprovalsReviewer::User
+    let user_cua_execution = review_context.approvals_reviewer == ApprovalsReviewer::User
         && is_node_repl_backed_server(&request.server_name)
         && is_js_preflight
         && request.elicitation.meta().is_some_and(|meta| {
@@ -1083,8 +1101,8 @@ async fn review_guardian_mcp_elicitation(
             codex_protocol::protocol::has_full_access(policy, permissions, std::iter::empty())
         })
     } else {
-        turn_context.initial_environments.has_full_access(
-            turn_context.approval_policy(),
+        review_context.environments().has_full_access(
+            review_context.approval_policy,
             &turn_context
                 .config
                 .permissions
@@ -1133,18 +1151,6 @@ async fn review_guardian_mcp_elicitation(
             Some(Value::Bool(true))
         );
 
-    // Use the issuing step, or the active turn's captured policy when there is no invocation.
-    let mut review_context = approval_context
-        .as_ref()
-        .map(|context| context.review_context.clone())
-        .unwrap_or_else(|| {
-            crate::guardian::GuardianReviewContext::from_resolved_settings(
-                Arc::clone(&turn_context),
-                &step_settings,
-                &turn_context.initial_environments,
-                /*reviewed_action_root_turn_id*/ None,
-            )
-        });
     // A live Browser invocation can review a nested action with its own identity.
     // Other hosted connectors must still review their registered outer invocation.
     let review_outer_invocation =
@@ -1197,7 +1203,7 @@ async fn review_guardian_mcp_elicitation(
         };
         return Ok(Some(mcp_elicitation_response_from_guardian_decision(
             decision,
-            turn_context.model_info(),
+            &review_context.model_info,
         )));
     }
 
@@ -1386,7 +1392,7 @@ async fn review_guardian_mcp_elicitation(
     drop(approval_context);
     let decision = crate::guardian::decide_approval(
         session,
-        review_context,
+        review_context.clone(),
         crate::guardian::new_guardian_review_id(),
         guardian_request,
         crate::tools::sandboxing::ApprovalRequestReasons {
@@ -1410,7 +1416,7 @@ async fn review_guardian_mcp_elicitation(
                 "declining Guardian MCP elicitation before review");
             return mcp_elicitation_decline_without_message();
         }
-        mcp_elicitation_response_from_guardian_decision(decision, turn_context.model_info())
+        mcp_elicitation_response_from_guardian_decision(decision, &review_context.model_info)
     }))
 }
 

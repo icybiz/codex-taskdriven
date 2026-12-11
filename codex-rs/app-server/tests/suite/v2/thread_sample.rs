@@ -366,6 +366,7 @@ async fn sample_preserves_context_and_keeps_source_unchanged(
             collaboration_mode: Some(CollaborationMode {
                 mode: ModeKind::Plan,
                 settings: Settings {
+                    model_routing: Default::default(),
                     model: "gpt-5.4".to_string(),
                     reasoning_effort: Some(ReasoningEffort::High),
                     developer_instructions: Some(

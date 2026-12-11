@@ -332,6 +332,19 @@ impl App {
         managed_worktree: Option<crate::ManagedTuiWorktree>,
         daemon_cli_executable: Option<AbsolutePathBuf>,
     ) -> Result<AppExitInfo> {
+        use tokio_stream::StreamExt;
+
+        // Display payloads are reconstructible from the rollout. Keep their disposable backing
+        // file beside Codex state rather than in /tmp, which may itself be RAM-backed.
+        match tempfile::tempfile_in(&config.codex_home) {
+            Ok(file) => crate::display_text::initialize(file, |error| {
+                tracing::warn!(%error, "display history disk cache failed; saved session is unchanged");
+            }),
+            Err(error) => {
+                tracing::warn!(%error, "display history disk cache unavailable; retaining display text in memory");
+            }
+        }
+
         async fn shutdown_startup_sessions(sessions: impl IntoIterator<Item = AppServerSession>) {
             let shutdowns = sessions.into_iter().map(AppServerSession::shutdown);
             let shutdown_result: std::io::Result<Vec<()>> = futures::future::join_all(shutdowns)
@@ -658,6 +671,34 @@ impl App {
             .await
         {
             tracing::warn!(%error, "TUI task delegation is unavailable without its MCP server");
+        }
+        let startup_resume_thread_id = match &session_selection {
+            SessionSelection::Resume(target_session) => Some(target_session.thread_id),
+            SessionSelection::StartFresh
+            | SessionSelection::Fork(_)
+            | SessionSelection::Exit
+            | SessionSelection::AgentsOverview => None,
+        };
+        let (interruption_recovery, recovery_notice) = match RecoveryRun::begin(
+            config.codex_home.as_path(),
+            config.cwd.as_path(),
+            startup_resume_thread_id,
+        ) {
+            Ok(result) => result,
+            Err(err) => {
+                tracing::error!(error = %err, "failed to initialize interruption recovery");
+                app_event_tx.send(AppEvent::InsertHistoryCell(Box::new(
+                    history_cell::new_visible_warning_event(format!(
+                        "Codex-Abbrucherkennung ist für diesen Lauf nicht verfügbar: {err}"
+                    )),
+                )));
+                (RecoveryRun::disabled(), None)
+            }
+        };
+        if let Some(notice) = recovery_notice {
+            app_event_tx.send(AppEvent::InsertHistoryCell(Box::new(
+                history_cell::new_visible_warning_event(notice),
+            )));
         }
         let mut provider_writes = HashMap::new();
         let model_catalog = Arc::new(
@@ -1192,6 +1233,7 @@ See the Codex keymap documentation for supported actions and examples."
             daemon_cli_executable,
             pending_update_action: None,
             daemon_restart: None,
+            interruption_recovery,
             remote_control_pending: false,
             pending_shutdown_exit_thread_id: None,
             windows_sandbox: WindowsSandboxState {
@@ -1278,6 +1320,12 @@ See the Codex keymap documentation for supported actions and examples."
                 /*server_version*/ None,
             );
         }
+        #[cfg(not(debug_assertions))]
+        crate::updates::spawn_hardened_update_watcher(
+            &app.config,
+            app.app_event_tx.clone(),
+            upgrade_version.clone(),
+        );
         app.backend_registry.connect(&app_server);
         if let Some(thread_id) = app.current_displayed_thread_id() {
             app.backend_registry
@@ -2195,6 +2243,11 @@ See the Codex keymap documentation for supported actions and examples."
                 return Err(err.wrap_err(archive_warnings.join("\n")));
             }
         };
+        if matches!(&exit_reason, ExitReason::UserRequested)
+            && let Err(err) = app.interruption_recovery.finish_clean()
+        {
+            tracing::warn!(error = %err, "failed to remove clean-exit recovery marker");
+        }
         let mut info = app.exit_info(exit_reason);
         info.archive_warnings = archive_warnings;
         // Once raw mode is disabled, a second Ctrl+C becomes a console event.

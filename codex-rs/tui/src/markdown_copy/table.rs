@@ -38,6 +38,19 @@ struct Fragment {
 }
 
 impl TableLine {
+    pub(super) fn retained_bytes(&self, depth: usize) -> usize {
+        if depth > 16 {
+            return usize::MAX;
+        }
+        let mut bytes = std::mem::size_of::<Self>()
+            .saturating_add(std::mem::size_of_val(self.table.as_ref()))
+            .saturating_add(self.fragments.capacity() * std::mem::size_of::<Fragment>());
+        for fragment in &self.fragments {
+            bytes = bytes.saturating_add(fragment.source.retained_bytes(depth + 1));
+        }
+        bytes
+    }
+
     pub(crate) fn cell_at(&self, offset: usize, column: usize) -> Option<(usize, usize)> {
         // A byte offset inside a fragment identifies the cell's text.
         if let Some(fragment) = self.fragments.iter().find(|f| f.output.contains(&offset)) {

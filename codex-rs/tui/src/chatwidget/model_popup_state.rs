@@ -5,6 +5,7 @@ use super::model_popups::ALL_MODELS_SELECTION_VIEW_ID;
 use super::model_popups::MODEL_LOADING_VIEW_ID;
 use super::model_popups::MODEL_OPTIONS_VIEW_ID;
 use super::model_popups::MODEL_SELECTION_VIEW_ID;
+use super::taskdriven::TASKDRIVEN_SELECTION_VIEW_ID;
 use super::*;
 
 impl ChatWidget {
@@ -37,6 +38,7 @@ impl ChatWidget {
             MODEL_OPTIONS_VIEW_ID,
             ALL_MODELS_SELECTION_VIEW_ID,
             MODEL_SELECTION_VIEW_ID,
+            TASKDRIVEN_SELECTION_VIEW_ID,
         ] {
             while self.bottom_pane.dismiss_view_by_id(id) {}
         }

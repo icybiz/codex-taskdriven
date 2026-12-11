@@ -194,7 +194,10 @@ fn dimmed_output_line(raw: &str) -> Line<'static> {
 fn output_preview_lines(output: &CommandOutput, width: usize) -> Vec<HyperlinkLine> {
     let (total, _) = output.line_counts();
     tool_output_hyperlink_preview(
-        output.lines().map(|raw| dimmed_output_line(raw.as_ref())),
+        output
+            .preview_head_lines(crate::history_cell::activity_preview::DETAIL_PREVIEW_LINES)
+            .iter()
+            .map(|raw| dimmed_output_line(raw.as_ref())),
         width,
         total,
     )

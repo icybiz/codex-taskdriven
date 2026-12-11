@@ -210,7 +210,7 @@ impl ThreadView {
                             .downcast_ref::<history_cell::PendingAgentMessageCell>()
                             .is_some_and(|cell| cell.0 == item)
                 };
-                let hidden = cell.copy_source() == Some("");
+                let hidden = cell.copy_source().as_deref() == Some("");
                 let Some(index) = self.transcript_cells.iter().position(belongs_to_item) else {
                     if !hidden {
                         self.insert_history_cell(output, Box::new(cell));

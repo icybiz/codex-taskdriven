@@ -1979,6 +1979,7 @@ async fn turn_profile_tracks_blocking_tool_and_follow_up_sampling() -> Result<()
                 collaboration_mode: Some(CollaborationMode {
                     mode: ModeKind::Plan,
                     settings: Settings {
+                        model_routing: Default::default(),
                         model: "mock-model".to_string(),
                         reasoning_effort: Some(ReasoningEffort::Medium),
                         developer_instructions: None,
@@ -2051,6 +2052,7 @@ async fn turn_profile_tracks_blocking_tool_and_follow_up_sampling() -> Result<()
             collaboration_mode: Some(CollaborationMode {
                 mode: ModeKind::Default,
                 settings: Settings {
+                    model_routing: Default::default(),
                     model: "mock-model".to_string(),
                     reasoning_effort: Some(ReasoningEffort::Medium),
                     developer_instructions: None,
@@ -2820,6 +2822,7 @@ async fn turn_start_applies_default_mode_instructions_only_after_plan_v2() -> Re
         let collaboration_mode = mode.map(|mode| CollaborationMode {
             mode,
             settings: Settings {
+                model_routing: Default::default(),
                 model: model.to_string(),
                 reasoning_effort: Some(ReasoningEffort::High),
                 developer_instructions: None,
@@ -2889,6 +2892,7 @@ async fn turn_start_uses_thread_feature_overrides_for_request_user_input_tool_de
     let collaboration_mode = CollaborationMode {
         mode: ModeKind::Default,
         settings: Settings {
+            model_routing: Default::default(),
             model: "mock-model-collab".to_string(),
             reasoning_effort: Some(ReasoningEffort::High),
             developer_instructions: None,

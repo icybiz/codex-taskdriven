@@ -1164,6 +1164,7 @@ impl CodexThread {
             requested_approvals_reviewer,
             turn_extension_init,
             step_settings: StepSettingsUpdate {
+                model_routing: Default::default(),
                 request_country,
                 model,
                 effort,
@@ -1522,6 +1523,13 @@ impl CodexThread {
 
     pub fn state_db(&self) -> Option<StateDbHandle> {
         self.session.state_db()
+    }
+
+    /// Last captured model state of the live turn. Pending model choices are excluded.
+    pub async fn active_turn_model(
+        &self,
+    ) -> Option<(String, codex_protocol::protocol::TurnModelUpdatedEvent)> {
+        self.session.active_turn_model().await
     }
 
     /// Resolves the model selected for future turns using this thread's catalog and settings.

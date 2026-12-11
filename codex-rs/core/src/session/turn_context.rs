@@ -661,6 +661,11 @@ impl TurnContext {
         Arc::clone(&self.next_step_settings.load().model_info)
     }
 
+    #[cfg(test)]
+    pub(crate) fn next_step_settings_for_test(&self) -> Arc<ResolvedStepSettings> {
+        self.next_step_settings.load_full()
+    }
+
     /// Country captured when this turn was admitted. Subsequent steps capture their own settings.
     pub fn request_country(&self) -> &codex_protocol::RequestCountry {
         self.initial_settings.request_country()
@@ -1108,6 +1113,11 @@ impl Session {
         per_turn_config
             .permissions
             .set_workspace_roots(workspace_roots);
+        per_turn_config.model_routing = session_configuration
+            .step_settings
+            .collaboration_mode
+            .settings
+            .model_routing;
         per_turn_config.model_reasoning_effort = session_configuration
             .step_settings
             .collaboration_mode

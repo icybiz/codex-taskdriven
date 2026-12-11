@@ -20,7 +20,6 @@ use codex_protocol::config_types::ApprovalsReviewer;
 use codex_protocol::mcp::is_node_repl_backed_connector;
 use codex_protocol::openai_models::GuardianReviewMode;
 use codex_protocol::openai_models::GuardianScope;
-use codex_protocol::openai_models::ModelInfo;
 use codex_protocol::turn_input::CyberAccessProgram;
 
 use super::action::ActionRenderError;
@@ -60,7 +59,7 @@ impl GuardianV2Extension {
         let Some(sampler) = input.thread_store.get::<LunaSampler>() else {
             return;
         };
-        let Some(guardian_config) = input.thread_store.get::<GuardianV2Config>() else {
+        let Some(base_guardian_config) = input.thread_store.get::<GuardianV2Config>() else {
             return;
         };
         let Some(conversation) =
@@ -98,7 +97,7 @@ impl GuardianV2Extension {
             score_progress.invalidate(index);
             return;
         }
-        let parent_model = input.thread_store.get::<ModelInfo>();
+        let parent_model = Some(Arc::new(input.model_info.clone()));
         let probe_comparison = Some(super::probe_shadow::ProbeComparison::capture(&input));
         let has_explicit_guardian_provider = config.guardian_model_provider.is_some();
         let lookup_thread = || async {
@@ -162,6 +161,33 @@ impl GuardianV2Extension {
         let scoring_config_model = guardian_classifier_model
             .as_deref()
             .or(parent_model.as_deref());
+        let metrics = score_progress.metrics.clone();
+        let context_mode = GuardianContextMode::from_history(input.conversation_history.as_ref());
+        let sampled_at = SystemTime::now();
+        let guardian_config =
+            match base_guardian_config.with_classifier_defaults(scoring_config_model) {
+                Ok(config) => config,
+                Err(error) => {
+                    score_progress.clear_score();
+                    score_progress.fail_closed(sampled_at, score_progress.observe(&input));
+                    record_classification(
+                        metrics.as_deref(),
+                        probe_comparison.as_ref(),
+                        context_mode,
+                        classification_started_at.elapsed(),
+                        "failure",
+                        /*classification_risk*/ None,
+                        Some("configuration_error"),
+                    );
+                    self.event_sink.emit_warning(ExtensionWarning {
+                        thread_id: input.thread_store.level_id().to_owned(),
+                        turn_id: Some(input.turn_id.to_owned()),
+                        message: error,
+                    });
+                    return;
+                }
+            };
+        let score_generation = score_progress.begin(input.model_info, &guardian_config);
         let requirements = config.config_layer_stack.requirements();
         let mut policy = guardian_config.policy_for_model(scoring_config_model, requirements);
         if has_explicit_guardian_provider {
@@ -231,17 +257,18 @@ impl GuardianV2Extension {
             }
             return;
         }
-        let metrics = score_progress.metrics.clone();
-        let context_mode = GuardianContextMode::from_history(input.conversation_history.as_ref());
         let analytics = input.session_store.get::<AnalyticsEventsClient>();
-        let sampled_at = SystemTime::now();
         let (tool_call_index, reservation) =
             conversation.reserve(|| score_progress.observe(&input));
         tracing::Span::current().record("tool_call_index", tool_call_index);
         let reservation = match reservation {
             Ok(reservation) => reservation,
             Err(error) => {
-                score_progress.fail_closed(sampled_at, tool_call_index);
+                score_progress.fail_closed_for_generation(
+                    score_generation,
+                    sampled_at,
+                    tool_call_index,
+                );
                 record_classification(
                     metrics.as_deref(),
                     probe_comparison.as_ref(),
@@ -322,27 +349,6 @@ impl GuardianV2Extension {
             return;
         }
         input.thread_store.insert(GuardianV2Enabled);
-        let guardian_config = match guardian_config.with_classifier_defaults(scoring_config_model) {
-            Ok(config) => config,
-            Err(error) => {
-                score_progress.fail_closed(sampled_at, tool_call_index);
-                record_classification(
-                    metrics.as_deref(),
-                    probe_comparison.as_ref(),
-                    context_mode,
-                    classification_started_at.elapsed(),
-                    "failure",
-                    /*classification_risk*/ None,
-                    Some("configuration_error"),
-                );
-                self.event_sink.emit_warning(ExtensionWarning {
-                    thread_id: input.thread_store.level_id().to_owned(),
-                    turn_id: Some(input.turn_id.to_owned()),
-                    message: error,
-                });
-                return;
-            }
-        };
         if guardian_config.transcript.include_images {
             input
                 .thread_store
@@ -387,7 +393,11 @@ impl GuardianV2Extension {
                         ("failure", Some("parent_compaction_unusable"))
                     }
                 };
-                score_progress.fail_closed(sampled_at, tool_call_index);
+                score_progress.fail_closed_for_generation(
+                    score_generation,
+                    sampled_at,
+                    tool_call_index,
+                );
                 record_classification(
                     metrics.as_deref(),
                     probe_comparison.as_ref(),
@@ -411,7 +421,11 @@ impl GuardianV2Extension {
             Ok(text) => text,
             Err(ActionRenderError::TooLarge { .. }) => {
                 score_progress.mark_oversized(input.call_id, tool_call_index);
-                score_progress.fail_closed(sampled_at, tool_call_index);
+                score_progress.fail_closed_for_generation(
+                    score_generation,
+                    sampled_at,
+                    tool_call_index,
+                );
                 record_classification(
                     metrics.as_deref(),
                     probe_comparison.as_ref(),
@@ -424,7 +438,11 @@ impl GuardianV2Extension {
                 return;
             }
             Err(error) => {
-                score_progress.fail_closed(sampled_at, tool_call_index);
+                score_progress.fail_closed_for_generation(
+                    score_generation,
+                    sampled_at,
+                    tool_call_index,
+                );
                 record_classification(
                     metrics.as_deref(),
                     probe_comparison.as_ref(),
@@ -482,7 +500,11 @@ impl GuardianV2Extension {
         };
 
         let Some(permissions) = input.permissions.await else {
-            score_progress.fail_closed(sampled_at, tool_call_index);
+            score_progress.fail_closed_for_generation(
+                score_generation,
+                sampled_at,
+                tool_call_index,
+            );
             record_classification(
                 metrics.as_deref(),
                 probe_comparison.as_ref(),
@@ -517,6 +539,7 @@ impl GuardianV2Extension {
                 .get::<super::decisions::DecisionsSampler>(),
             guardian_config,
             score_progress,
+            score_generation,
             parent_model,
             metrics,
             analytics,

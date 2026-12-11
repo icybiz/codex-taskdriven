@@ -1756,6 +1756,10 @@ impl App {
         if self.primary_thread_id != Some(thread_id) {
             self.recap.reset_for_new_thread(Instant::now());
         }
+        let recovery_update = session.cwd.to_abs_path().and_then(|cwd| {
+            self.interruption_recovery
+                .update_session(thread_id, cwd.as_path())
+        });
         self.primary_thread_id = Some(thread_id);
         if self.local_settings.workspace_enabled(&self.config)
             && matches!(
@@ -1835,6 +1839,12 @@ impl App {
             | ThreadAttachPresentation::SessionLineageAfterClear => {
                 self.chat_widget.handle_thread_session(session);
             }
+        }
+        if let Err(err) = recovery_update {
+            tracing::error!(error = %err, %thread_id, "failed to persist active recovery session");
+            self.chat_widget.add_warning_message(format!(
+                "Codex kann diesen Lauf nicht für eine Wiederaufnahme nach Absturz vormerken: {err}"
+            ));
         }
         let should_buffer_initial_replay = !turns.is_empty();
         let replayed_final_items = realtime_delivery::completed_agent_items_from_turns(&turns);
@@ -2109,6 +2119,10 @@ impl App {
             replay_filter::snapshot_has_pending_interactive_request(&snapshot);
         self.chat_widget
             .set_queue_autosend_suppressed(/*suppressed*/ true);
+        let resumed_live_model = snapshot
+            .session
+            .as_ref()
+            .and_then(|session| session.active_model.clone());
         let has_resumed_collaboration_mode = snapshot
             .session
             .as_ref()
@@ -2161,6 +2175,11 @@ impl App {
                     ReplayKind::ThreadSnapshot,
                     &self.app_server_target,
                 );
+        }
+        // Historical completions and local input restoration cannot clear a live
+        // server snapshot. New buffered lifecycle events still take precedence.
+        if let Some(model) = resumed_live_model {
+            self.chat_widget.restore_active_model_snapshot(model);
         }
         for (event, changes) in snapshot.events.into_iter().zip(request_changes) {
             reasoning_replay.before_event(&event, &mut self.chat_widget);

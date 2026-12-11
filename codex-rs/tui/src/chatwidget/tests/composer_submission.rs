@@ -52,7 +52,9 @@ async fn cloud_recovery_fills_an_earlier_gap_without_replacing_the_active_copy()
     chat.replay_thread_turns(vec![active.clone()], replay);
     let anchor = std::iter::from_fn(|| events.try_recv().ok())
         .find_map(|event| match event {
-            AppEvent::InsertHistoryCell(cell) if cell.copy_source() == Some("Later") => Some(cell),
+            AppEvent::InsertHistoryCell(cell) if cell.copy_source().as_deref() == Some("Later") => {
+                Some(cell)
+            }
             _ => None,
         })
         .unwrap();
@@ -115,7 +117,7 @@ async fn cloud_recovery_fills_an_earlier_gap_without_replacing_the_active_copy()
                     if cell.copy_source().is_some() || cell.as_any().is::<UserHistoryCell>() =>
                 {
                     assert_eq!(order.prompts[&held], order.prompts["legacy-echo"]);
-                    if cell.copy_source() == Some("Gap") {
+                    if cell.copy_source().as_deref() == Some("Gap") {
                         let cell = cell
                             .as_any()
                             .downcast_ref::<crate::history_cell::AgentMarkdownCell>()
@@ -125,8 +127,8 @@ async fn cloud_recovery_fills_an_earlier_gap_without_replacing_the_active_copy()
                     let before = order.position(cell.as_ref()).unwrap()
                         < order.position(anchor.as_ref()).unwrap();
                     let text = match cell.as_any().downcast_ref::<UserHistoryCell>() {
-                        Some(user) => user.message.as_str(),
-                        None => cell.copy_source().unwrap(),
+                        Some(user) => user.message.clone(),
+                        None => cell.copy_source().unwrap().to_string(),
                     };
                     let side = if before { "<" } else { ">" };
                     Some(format!("{side} {text}"))
@@ -1164,6 +1166,9 @@ async fn submission_preserves_text_elements_and_local_images() {
     let thread_id = ThreadId::new();
     let rollout_file = NamedTempFile::new().unwrap();
     let configured = crate::session_state::ThreadSessionState {
+        active_model: None,
+        model_routing: Default::default(),
+        personality: None,
         read_only_history: false,
         thread_settings_confirmed: true,
         confirmed_permissions: None,
@@ -1281,6 +1286,9 @@ async fn submission_includes_configured_active_permission_profile() {
     };
     let expected_active_permission_profile = ActivePermissionProfile::new("custom");
     let configured = crate::session_state::ThreadSessionState {
+        active_model: None,
+        model_routing: Default::default(),
+        personality: None,
         read_only_history: false,
         thread_settings_confirmed: true,
         confirmed_permissions: None,
@@ -1341,6 +1349,9 @@ async fn submission_omits_active_permission_profile_for_legacy_snapshot() {
         file_system: ManagedFileSystemPermissions::Unrestricted,
     };
     let configured = crate::session_state::ThreadSessionState {
+        active_model: None,
+        model_routing: Default::default(),
+        personality: None,
         read_only_history: false,
         thread_settings_confirmed: true,
         confirmed_permissions: None,
@@ -1391,6 +1402,9 @@ async fn submission_with_remote_and_local_images_keeps_local_placeholder_numberi
     let thread_id = ThreadId::new();
     let rollout_file = NamedTempFile::new().unwrap();
     let configured = crate::session_state::ThreadSessionState {
+        active_model: None,
+        model_routing: Default::default(),
+        personality: None,
         read_only_history: false,
         thread_settings_confirmed: true,
         confirmed_permissions: None,
@@ -1496,6 +1510,9 @@ async fn enter_with_only_remote_images_submits_user_turn() {
     let thread_id = ThreadId::new();
     let rollout_file = NamedTempFile::new().unwrap();
     let configured = crate::session_state::ThreadSessionState {
+        active_model: None,
+        model_routing: Default::default(),
+        personality: None,
         read_only_history: false,
         thread_settings_confirmed: true,
         confirmed_permissions: None,
@@ -1573,6 +1590,9 @@ async fn shift_enter_with_only_remote_images_does_not_submit_user_turn() {
     let thread_id = ThreadId::new();
     let rollout_file = NamedTempFile::new().unwrap();
     let configured = crate::session_state::ThreadSessionState {
+        active_model: None,
+        model_routing: Default::default(),
+        personality: None,
         read_only_history: false,
         thread_settings_confirmed: true,
         confirmed_permissions: None,
@@ -1619,6 +1639,9 @@ async fn enter_with_only_remote_images_does_not_submit_when_modal_is_active() {
     let thread_id = ThreadId::new();
     let rollout_file = NamedTempFile::new().unwrap();
     let configured = crate::session_state::ThreadSessionState {
+        active_model: None,
+        model_routing: Default::default(),
+        personality: None,
         read_only_history: false,
         thread_settings_confirmed: true,
         confirmed_permissions: None,
@@ -1665,6 +1688,9 @@ async fn enter_with_only_remote_images_does_not_submit_when_input_disabled() {
     let thread_id = ThreadId::new();
     let rollout_file = NamedTempFile::new().unwrap();
     let configured = crate::session_state::ThreadSessionState {
+        active_model: None,
+        model_routing: Default::default(),
+        personality: None,
         read_only_history: false,
         thread_settings_confirmed: true,
         confirmed_permissions: None,
@@ -1714,6 +1740,9 @@ async fn submission_prefers_selected_duplicate_skill_path() {
     let thread_id = ThreadId::new();
     let rollout_file = NamedTempFile::new().unwrap();
     let configured = crate::session_state::ThreadSessionState {
+        active_model: None,
+        model_routing: Default::default(),
+        personality: None,
         read_only_history: false,
         thread_settings_confirmed: true,
         confirmed_permissions: None,
@@ -2566,6 +2595,21 @@ async fn empty_enter_during_task_does_not_queue() {
 
     // Ensure nothing was queued.
     assert!(chat.input_queue.queued_user_messages.is_empty());
+}
+
+#[tokio::test]
+async fn failed_turn_start_keeps_tui_alive_and_restores_prompt() {
+    let (mut chat, _rx, _op_rx) = make_chatwidget_manual(/*model_override*/ None).await;
+    let prompt = UserMessage::from("keep this exact prompt");
+    chat.input_queue.user_turn_pending_start = true;
+    chat.input_queue.pending_user_message_client_id = Some("rejected-prompt".into());
+    chat.safety_buffering_prompt = Some(prompt);
+
+    chat.restore_rejected_user_message("rejected-prompt", "turn/start failed for test".to_string());
+
+    assert!(!chat.input_queue.user_turn_pending_start);
+    assert_eq!(chat.bottom_pane.composer_text(), "keep this exact prompt");
+    assert!(chat.safety_buffering_prompt.is_none());
 }
 
 fn interrupted_history(

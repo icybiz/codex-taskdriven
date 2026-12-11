@@ -416,6 +416,7 @@ async fn read_only_resume_reconciles_receipts_before_writable_retry() -> Result<
     let resumed_mode = CollaborationMode {
         mode: ModeKind::Plan,
         settings: Settings {
+            model_routing: Default::default(),
             model: "resumed-model".into(),
             reasoning_effort: Some(ReasoningEffortConfig::High),
             developer_instructions: None,

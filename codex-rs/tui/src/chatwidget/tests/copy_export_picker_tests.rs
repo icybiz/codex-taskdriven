@@ -212,7 +212,9 @@ async fn completed_copy_source_survives_replay_and_stream_consolidation() {
             );
         }
         let retained = std::iter::from_fn(|| rx.try_recv().ok()).find_map(|event| match event {
-            AppEvent::InsertHistoryCell(cell) => cell.copy_source().map(str::to_owned),
+            AppEvent::InsertHistoryCell(cell) => {
+                cell.copy_source().map(|source| source.to_string())
+            }
             AppEvent::ConsolidateAgentMessage { copy_source, .. } => copy_source,
             _ => None,
         });

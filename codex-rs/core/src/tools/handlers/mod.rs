@@ -38,6 +38,7 @@ pub(crate) mod unified_exec;
 mod view_image;
 pub(crate) mod view_image_spec;
 mod wait_for_environment;
+mod work_phase;
 
 use crate::tools::context::ToolEnvironments;
 use crate::tools::context::ToolInvocation;
@@ -91,6 +92,7 @@ pub use unified_exec::WriteStdinHandler;
 pub use view_image::ViewImageHandler;
 pub(crate) use wait_for_environment::WaitForEnvironmentHandler;
 pub use wait_for_environment::WaitForEnvironmentToolConfig;
+pub(crate) use work_phase::WorkPhaseHandler;
 
 /// The canonical namespaces for request tools that previously used plain function names.
 pub(crate) fn request_tool_namespace(name: &str) -> Option<&'static str> {

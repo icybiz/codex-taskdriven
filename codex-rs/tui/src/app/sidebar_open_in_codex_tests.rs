@@ -343,7 +343,10 @@ async fn open_in_codex_scenario() -> Result<()> {
         .unwrap()
         .reader()
         .unwrap();
-    assert_eq!(cells[0].copy_source(), Some("Changed workspace file"));
+    assert_eq!(
+        cells[0].copy_source().as_deref(),
+        Some("Changed workspace file")
+    );
 
     // A model request for the live file keeps its tab and subscription.
     app.sidebar_mut()

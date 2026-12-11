@@ -13,6 +13,7 @@ use std::time::Instant;
 
 use super::command_output_line;
 use super::live_output::LiveCommandOutput;
+use crate::display_text::DisplayText;
 use crate::history_cell::ActivityGroup;
 use codex_app_server_protocol::CommandExecutionSource as ExecCommandSource;
 use codex_protocol::parse_command::ParsedCommand;
@@ -22,7 +23,7 @@ use itertools::Either;
 pub(crate) struct CommandOutput {
     pub(crate) exit_code: i32,
     /// The finalized, interleaved stderr and stdout that replaces any streamed preview.
-    aggregated_output: String,
+    aggregated_output: DisplayText,
     /// The live preview while command-output deltas are still arriving.
     live_output: Option<LiveCommandOutput>,
 }
@@ -50,7 +51,7 @@ impl CommandOutput {
     pub(crate) fn new(exit_code: i32, aggregated_output: String) -> Self {
         Self {
             exit_code,
-            aggregated_output,
+            aggregated_output: aggregated_output.into(),
             live_output: None,
         }
     }
@@ -60,9 +61,49 @@ impl CommandOutput {
         match self.live_output.as_ref() {
             Some(output) => (output.total_lines(), output.retained_lines()),
             None => {
-                let total = self.aggregated_output.lines().count();
+                let total = self.aggregated_output.line_count();
                 (total, total)
             }
+        }
+    }
+
+    pub(super) fn preview_tail_lines(&self, limit: usize) -> Vec<String> {
+        match &self.live_output {
+            Some(output) => {
+                let mut lines: Vec<_> = output
+                    .lines()
+                    .rev()
+                    .take(limit)
+                    .map(Cow::into_owned)
+                    .collect();
+                lines.reverse();
+                lines
+            }
+            None => self
+                .aggregated_output
+                .preview_tail_lines(limit, 16 * 1024)
+                .into_iter()
+                .map(|line| command_output_line(&line).into_owned())
+                .collect(),
+        }
+    }
+
+    pub(super) fn preview_head_lines(&self, limit: usize) -> Vec<String> {
+        match &self.live_output {
+            Some(output) => output.lines().take(limit).map(Cow::into_owned).collect(),
+            None => self
+                .aggregated_output
+                .preview_head_lines(limit, 16 * 1024)
+                .into_iter()
+                .map(|line| command_output_line(&line).into_owned())
+                .collect(),
+        }
+    }
+
+    pub(super) fn is_blank(&self) -> bool {
+        match &self.live_output {
+            Some(output) => output.lines().all(|line| line.trim().is_empty()),
+            None => self.aggregated_output.is_blank(),
         }
     }
 
@@ -70,7 +111,11 @@ impl CommandOutput {
     pub(super) fn lines(&self) -> impl DoubleEndedIterator<Item = Cow<'_, str>> {
         match self.live_output.as_ref() {
             Some(output) => Either::Left(output.lines()),
-            None => Either::Right(self.aggregated_output.lines().map(command_output_line)),
+            None => Either::Right(
+                self.aggregated_output
+                    .lines()
+                    .map(|line| Cow::Owned(command_output_line(&line).into_owned())),
+            ),
         }
     }
 
@@ -78,7 +123,11 @@ impl CommandOutput {
     pub(super) fn transcript_lines(&self) -> impl Iterator<Item = Cow<'_, str>> {
         match self.live_output.as_ref() {
             Some(output) => Either::Left(output.transcript_lines()),
-            None => Either::Right(self.aggregated_output.lines().map(command_output_line)),
+            None => Either::Right(
+                self.aggregated_output
+                    .lines()
+                    .map(|line| Cow::Owned(command_output_line(&line).into_owned())),
+            ),
         }
     }
 }

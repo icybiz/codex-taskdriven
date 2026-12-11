@@ -77,6 +77,8 @@ pub(super) struct TranscriptState {
     pub(super) historical_copy_order: Option<i64>,
     /// Last completed response from this turn, independent of provisional copy text.
     pub(super) committed_turn_response: Option<(i64, String)>,
+    /// Prevent task-completion fallback from restoring an already observed, later hidden reply.
+    pub(super) saw_copy_source_this_turn: bool,
     /// Whether the current turn emitted a plan update.
     pub(super) saw_plan_update_this_turn: bool,
     /// Whether the current turn emitted a proposed plan item that has not been superseded by a
@@ -132,6 +134,7 @@ impl TranscriptState {
     }
 
     pub(super) fn record_agent_markdown(&mut self, markdown: String, source: String) {
+        self.saw_copy_source_this_turn = true;
         self.last_agent_markdown =
             Some(crate::markdown_render::followup_labels(&markdown).into_owned());
         self.last_agent_source = Some(source);
@@ -152,6 +155,7 @@ impl TranscriptState {
     }
 
     pub(super) fn reset_turn_flags(&mut self) {
+        self.saw_copy_source_this_turn = false;
         self.committed_turn_response = None;
         self.last_completed_agent_message = None;
         self.active_streamed_agent_message = None;

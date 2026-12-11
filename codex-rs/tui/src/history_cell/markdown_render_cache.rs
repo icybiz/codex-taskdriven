@@ -2,12 +2,28 @@
 
 use crate::markdown_render::ListSpacing;
 use crate::terminal_hyperlinks::HyperlinkLine;
+use std::collections::VecDeque;
+use std::sync::Arc;
 use std::sync::Mutex;
+use std::sync::OnceLock;
 use std::sync::PoisonError;
+use std::sync::Weak;
+
+const MAX_RENDER_CACHE_BYTES: usize = 8 * 1024 * 1024;
+const MAX_RENDER_CACHE_CELLS: usize = 64;
+type CacheSlot = Mutex<Option<(MarkdownRenderCacheKey, Vec<HyperlinkLine>)>>;
+
+#[derive(Default)]
+struct RenderCacheBudget {
+    slots: VecDeque<(Weak<CacheSlot>, usize)>,
+    bytes: usize,
+}
+
+static RENDER_CACHE_BUDGET: OnceLock<Mutex<RenderCacheBudget>> = OnceLock::new();
 
 #[derive(Debug, Default)]
 pub(super) struct MarkdownRenderCache {
-    pub(super) cached: Mutex<Option<(MarkdownRenderCacheKey, Vec<HyperlinkLine>)>>,
+    pub(super) cached: Arc<CacheSlot>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -24,8 +40,8 @@ pub(super) struct MarkdownRenderCacheKey {
 impl MarkdownRenderCache {
     /// Return lines cached for this width and terminal render state, rendering on a cache miss.
     ///
-    /// Only the most recent entry is retained, so changing width, syntax theme, or terminal colors
-    /// replaces the cached render.
+    /// Only the most recent entry per cell and a bounded number/size of cells are retained.
+    /// Old cells keep their source on disk and are rendered again when revisited.
     pub(super) fn render(
         &self,
         width: u16,
@@ -41,15 +57,74 @@ impl MarkdownRenderCache {
             color_level: crate::terminal_palette::stdout_color_level(),
             document_links: crate::markdown_render::preferences::document_links_enabled(),
         };
-        let mut cached = self.cached.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some((cached_key, lines)) = cached.as_ref()
-            && *cached_key == key
-        {
-            return lines.clone();
-        }
-
-        let lines = render();
-        *cached = Some((key, lines.clone()));
+        let hit = {
+            let cached = self.cached.lock().unwrap_or_else(PoisonError::into_inner);
+            cached
+                .as_ref()
+                .filter(|(cached_key, _)| *cached_key == key)
+                .map(|(_, lines)| lines.clone())
+        };
+        let lines = hit.unwrap_or_else(|| {
+            let lines = render();
+            *self.cached.lock().unwrap_or_else(PoisonError::into_inner) =
+                Some((key, lines.clone()));
+            lines
+        });
+        self.retain_within_budget(retained_bytes(&lines));
         lines
     }
+
+    fn retain_within_budget(&self, bytes: usize) {
+        let mut budget = RENDER_CACHE_BUDGET
+            .get_or_init(|| Mutex::new(RenderCacheBudget::default()))
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let source = Arc::downgrade(&self.cached);
+        let mut index = 0;
+        while index < budget.slots.len() {
+            if budget.slots[index].0.ptr_eq(&source) || budget.slots[index].0.strong_count() == 0 {
+                if let Some((_, previous)) = budget.slots.remove(index) {
+                    budget.bytes -= previous;
+                }
+            } else {
+                index += 1;
+            }
+        }
+        if bytes <= MAX_RENDER_CACHE_BYTES {
+            budget.bytes += bytes;
+            budget.slots.push_back((source, bytes));
+        } else {
+            *self.cached.lock().unwrap_or_else(PoisonError::into_inner) = None;
+        }
+        while budget.bytes > MAX_RENDER_CACHE_BYTES || budget.slots.len() > MAX_RENDER_CACHE_CELLS {
+            let Some((slot, bytes)) = budget.slots.pop_front() else {
+                break;
+            };
+            budget.bytes -= bytes;
+            if let Some(slot) = slot.upgrade() {
+                *slot.lock().unwrap_or_else(PoisonError::into_inner) = None;
+            }
+        }
+    }
+}
+
+/// Conservatively charge shared source text again for wrapped fragments. Overcounting can cause
+/// extra rendering; undercounting would let hidden provenance retain an unbounded transcript.
+fn retained_bytes(lines: &[HyperlinkLine]) -> usize {
+    let mut bytes = std::mem::size_of_val(lines);
+    for line in lines {
+        bytes = bytes.saturating_add(
+            line.line.spans.capacity() * std::mem::size_of::<ratatui::text::Span<'static>>(),
+        );
+        for span in &line.line.spans {
+            bytes = bytes.saturating_add(span.content.len());
+        }
+        for link in &line.hyperlinks {
+            bytes = bytes.saturating_add(std::mem::size_of_val(link) + link.destination.len());
+        }
+        if let Some(source) = &line.source {
+            bytes = bytes.saturating_add(source.retained_bytes(0));
+        }
+    }
+    bytes
 }

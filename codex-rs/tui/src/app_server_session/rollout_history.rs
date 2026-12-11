@@ -122,6 +122,7 @@ impl AppServerSession {
             .map_err(color_eyre::eyre::Report::msg)?,
             Vec::new(),
             thread.reasoning_effort,
+            config.model_routing,
             local_settings,
         )
         .await

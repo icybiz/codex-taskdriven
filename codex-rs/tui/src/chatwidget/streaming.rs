@@ -555,7 +555,7 @@ impl ChatWidget {
         });
         let source = previous.and_then(history_cell::HistoryCell::copy_source);
         self.transcript.last_agent_copy_item = agent.and_then(|cell| cell.interrupted_item.clone());
-        self.transcript.last_agent_markdown = source.map(|source| {
+        self.transcript.last_agent_markdown = source.as_deref().map(|source| {
             let markdown = if agent.is_some() {
                 parse_assistant_markdown(source, self.config.cwd.as_path()).visible_markdown
             } else {
@@ -563,12 +563,12 @@ impl ChatWidget {
             };
             crate::markdown_render::followup_labels(&markdown).into_owned()
         });
-        self.transcript.last_agent_source = source.map(str::to_owned);
+        self.transcript.last_agent_source = source.as_deref().map(str::to_owned);
     }
 
     /// Handle completion of an `AgentMessage` turn item.
     ///
-    /// An unphased message can finish while the turn still has work to do.
+    /// Reconcile the status indicator after a completed agent message.
     pub(super) fn on_agent_message_item_completed(
         &mut self,
         item: AgentMessageItem,
@@ -590,6 +590,15 @@ impl ChatWidget {
         }
         let parsed = parse_assistant_markdown(&message, self.config.cwd.as_path());
         let questions = item.questions.as_deref().unwrap_or_default();
+        if !from_replay && !parsed.visible_markdown.is_empty() {
+            let role = match &item.phase {
+                Some(MessagePhase::Commentary) => PlainTranscriptRole::CodexCommentary,
+                Some(MessagePhase::PartialAnswer) => PlainTranscriptRole::CodexPartial,
+                Some(MessagePhase::FinalAnswer) => PlainTranscriptRole::CodexFinal,
+                None => PlainTranscriptRole::Codex,
+            };
+            self.record_plain_transcript_entry(role, &parsed.visible_markdown);
+        }
         let cloud = self.transcript.replayed_cloud_text.is_some();
         let completing = !cloud || !from_replay || self.transcript.recording_finished_cloud_text;
         self.transcript.response_order += 1;

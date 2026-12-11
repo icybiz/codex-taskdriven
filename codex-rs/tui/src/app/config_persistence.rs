@@ -1263,6 +1263,14 @@ impl App {
         false
     }
 
+    pub(super) fn on_update_personality(
+        &mut self,
+        personality: codex_protocol::config_types::Personality,
+    ) {
+        self.config.personality = Some(personality);
+        self.chat_widget.set_personality(personality);
+    }
+
     pub(super) fn sync_tui_theme_selection(&mut self, name: String) {
         self.local_settings.tui.theme = Some(name.clone());
         self.chat_widget.set_tui_theme(Some(name));
@@ -2048,6 +2056,9 @@ enabled = false
         let next_cwd = next_cwd_tmp.path().to_path_buf();
 
         app.configure_test_session(crate::session_state::ThreadSessionState {
+            active_model: None,
+            model_routing: Default::default(),
+            personality: None,
             read_only_history: false,
             thread_settings_confirmed: true,
             confirmed_permissions: None,

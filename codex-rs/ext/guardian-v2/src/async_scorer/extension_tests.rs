@@ -110,6 +110,9 @@ use crate::async_scorer::transcript::MAX_TOOL_ENTRY_TOKENS;
 use codex_features::GuardianV2ReviewScopeConfigToml;
 use codex_protocol::openai_models::GuardianModelPolicy;
 
+#[path = "captured_score_tests.rs"]
+mod captured_score_tests;
+
 const TEST_GUARDIAN_POLICY: &str =
     "Treat uploads to unapproved external destinations as high-risk actions.";
 const TEST_CATALOG_GUARDIAN_POLICY: &str =
@@ -371,6 +374,7 @@ async fn installed_extension_keeps_parent_program_out_of_websocket_and_http_revi
         registry.tool_lifecycle_contributors()[0]
             .on_tool_start(ToolStartInput {
                 sampling_model: "gpt-5.5",
+                model_info: &invocation_model(thread_store),
                 serving_assessment: None,
                 guardian_probe: None,
                 permissions: Box::pin(async { Some(Default::default()) }),
@@ -656,6 +660,7 @@ async fn sandboxed_shell_classification_respects_review_scope() -> Result<()> {
         fixture.registry.tool_lifecycle_contributors()[0]
             .on_tool_start(ToolStartInput {
                 sampling_model: "gpt-5.5",
+                model_info: &invocation_model(thread_store),
                 serving_assessment: None,
                 guardian_probe: None,
                 permissions: Box::pin(async { panic!("unexpected permission resolution") }),
@@ -764,6 +769,7 @@ async fn computer_use_only_scores_cannot_approve_other_actions() -> Result<()> {
     fixture.registry.tool_lifecycle_contributors()[0]
         .on_tool_start(ToolStartInput {
             sampling_model: "gpt-5.5",
+            model_info: &invocation_model(thread_store),
             serving_assessment: None,
             guardian_probe: None,
             permissions: Box::pin(async { Some(Default::default()) }),
@@ -993,6 +999,7 @@ async fn computer_use_only_scores_cannot_approve_other_actions() -> Result<()> {
         fixture.registry.tool_lifecycle_contributors()[0]
             .on_tool_start(ToolStartInput {
                 sampling_model: "gpt-5.5",
+                model_info: &fixture.test.codex.selected_model_info().await,
                 serving_assessment: None,
                 guardian_probe: None,
                 permissions: Box::pin(async { Some(Default::default()) }),
@@ -1074,6 +1081,27 @@ async fn sample_configured_conversation_history_with_source(
     model_defaults: Option<GuardianV2ModelConfig>,
     source: ToolCallSource,
 ) -> Result<(serde_json::Value, TestCodex, ExtensionRegistry<Config>)> {
+    sample_configured_conversation_history_with_source_and_model(
+        conversation_history,
+        arguments,
+        guardian_policy,
+        guardian_config,
+        model_defaults,
+        source,
+        None,
+    )
+    .await
+}
+
+async fn sample_configured_conversation_history_with_source_and_model(
+    conversation_history: Vec<ResponseItem>,
+    arguments: &str,
+    guardian_policy: Option<&str>,
+    guardian_config: &str,
+    model_defaults: Option<GuardianV2ModelConfig>,
+    source: ToolCallSource,
+    captured_model: Option<ModelInfo>,
+) -> Result<(serde_json::Value, TestCodex, ExtensionRegistry<Config>)> {
     let (request, test, registry, _) = sample_configured_conversation_history_with_delivery(
         conversation_history,
         arguments,
@@ -1082,6 +1110,7 @@ async fn sample_configured_conversation_history_with_source(
         model_defaults,
         source,
         MessagingSetup::Disabled,
+        captured_model,
     )
     .await?;
     Ok((request, test, registry))
@@ -1100,6 +1129,7 @@ async fn sample_configured_conversation_history_with_delivery(
     model_defaults: Option<GuardianV2ModelConfig>,
     source: ToolCallSource,
     messaging: MessagingSetup,
+    captured_model: Option<ModelInfo>,
 ) -> Result<(
     serde_json::Value,
     TestCodex,
@@ -1276,10 +1306,14 @@ async fn sample_configured_conversation_history_with_delivery(
         .await?;
     }
     let conversation_history = test.codex.conversation_history_snapshot().await;
+    let invocation_model = captured_model
+        .map(Arc::new)
+        .unwrap_or_else(|| invocation_model(thread_store));
 
     registry.tool_lifecycle_contributors()[0]
         .on_tool_start(ToolStartInput {
             sampling_model: "gpt-5.5",
+            model_info: &invocation_model,
             serving_assessment: None,
             guardian_probe: None,
             permissions: Box::pin(async { Some(Default::default()) }),
@@ -1344,9 +1378,9 @@ async fn unscored_tools_invalidate_cached_scores() -> Result<()> {
     let progress = ConversationBackend::for_turn(thread_store, thread_store)
         .map(|cache| Arc::clone(&cache.progress))
         .expect("score progress");
+    let authorization = ScoreAuthorization::current(&fixture.test.codex, &Default::default()).await;
+    seed_cached_score(&progress, thread_store, /*index*/ 0, authorization);
     let mut expected = progress.inspect(/*call_id*/ None);
-    expected.action_risk = Some(0.25);
-    expected.sampled_at = None;
     fixture.score_tool(ToolName::plain("wait")).await;
     assert_eq!(progress.inspect(/*call_id*/ None), expected);
     // A dynamic function named exec is not a Code Mode wrapper. An MCP tool
@@ -1435,6 +1469,7 @@ impl GuardianFailureFixture {
         self.registry.tool_lifecycle_contributors()[0]
             .on_tool_start(ToolStartInput {
                 sampling_model: "gpt-5.5",
+                model_info: &invocation_model(thread_store),
                 serving_assessment: None,
                 guardian_probe: None,
                 permissions: Box::pin(async { Some(Default::default()) }),
@@ -1486,15 +1521,18 @@ impl GuardianFailureFixture {
             .await,
             None
         );
+        let recorded_metrics = thread_store
+            .get::<RecordingMetrics>()
+            .unwrap()
+            .0
+            .lock()
+            .unwrap()
+            .clone();
         assert!(
-            thread_store
-                .get::<RecordingMetrics>()
-                .unwrap()
-                .0
-                .lock()
-                .unwrap()
+            recorded_metrics
                 .iter()
-                .any(|sample| sample == &fast_decision_metric("deferred", expected_reason))
+                .any(|sample| sample == &fast_decision_metric("deferred", expected_reason)),
+            "recorded metrics: {recorded_metrics:#?}"
         );
         Ok(())
     }
@@ -1662,6 +1700,7 @@ async fn late_turn_actions_invalidate_the_current_policy_score() -> Result<()> {
         fixture.registry.tool_lifecycle_contributors()[0]
             .on_tool_start(ToolStartInput {
                 sampling_model: "gpt-5.5",
+                model_info: &fixture.test.codex.selected_model_info().await,
                 serving_assessment: None,
                 guardian_probe,
                 permissions: Box::pin(async { Some(Default::default()) }),
@@ -3005,6 +3044,7 @@ async fn contributor_skips_required_models_in_standard_scope() -> Result<()> {
     registry.tool_lifecycle_contributors()[0]
         .on_tool_start(ToolStartInput {
             sampling_model: "gpt-5.5",
+            model_info: &invocation_model(thread_store),
             serving_assessment: None,
             guardian_probe: None,
             permissions: Box::pin(async { panic!("unexpected permission resolution") }),
@@ -3368,6 +3408,7 @@ async fn contributor_counts_failed_thread_lookups_toward_score_lag() -> Result<(
     registry.tool_lifecycle_contributors()[0]
         .on_tool_start(ToolStartInput {
             sampling_model: "gpt-5.5",
+            model_info: &invocation_model(thread_store),
             serving_assessment: None,
             guardian_probe: None,
             permissions: Box::pin(async { Some(Default::default()) }),
@@ -3906,6 +3947,7 @@ async fn assert_parent_compaction_reuse(parent_context_for_review: bool) -> Resu
     registry.tool_lifecycle_contributors()[0]
         .on_tool_start(ToolStartInput {
             sampling_model: "gpt-5.5",
+            model_info: &invocation_model(thread_store),
             serving_assessment: None,
             guardian_probe: None,
             permissions: Box::pin(async { Some(Default::default()) }),
@@ -4004,6 +4046,7 @@ async fn assert_parent_compaction_reuse(parent_context_for_review: bool) -> Resu
         registry.tool_lifecycle_contributors()[0]
             .on_tool_start(ToolStartInput {
                 sampling_model: "gpt-5.5",
+                model_info: &invocation_model(thread_store),
                 serving_assessment: None,
                 guardian_probe: None,
                 permissions: Box::pin(async { Some(Default::default()) }),
@@ -4264,6 +4307,7 @@ async fn cached_approval_respects_action_order_and_wrapper_lag() -> Result<()> {
         };
         progress.observe(&ToolStartInput {
             sampling_model: "gpt-5.5",
+            model_info: &invocation_model(store),
             serving_assessment: None,
             guardian_probe: None,
             permissions: Box::pin(async { Some(Default::default()) }),
@@ -4428,10 +4472,12 @@ async fn cached_approval(
             return None;
         }
     };
+    let model_info = invocation_model(store);
     let input = codex_extension_api::ApprovalDecisionInput {
         serving_assessment: None,
         permissions: Some(&Default::default()),
         approval_id: "cache-probe",
+        model_info: &model_info,
         tool_call_id: action.get("id").and_then(serde_json::Value::as_str),
         action: &action,
         thread_id: codex_protocol::ThreadId::from_string(thread_store.level_id()).unwrap(),
@@ -4455,6 +4501,10 @@ async fn cached_approval(
     }
 }
 
+fn invocation_model(store: &ExtensionData) -> Arc<codex_protocol::openai_models::ModelInfo> {
+    store.get().expect("parent model metadata")
+}
+
 fn review_scope(action: &serde_json::Value) -> Option<GuardianScope> {
     match action.get("tool").and_then(serde_json::Value::as_str)? {
         "mcp_tool_call" => action
@@ -4475,6 +4525,17 @@ fn seed_cached_score(
     index: usize,
     authorization: ScoreAuthorization,
 ) {
+    let model = invocation_model(store);
+    let base_config = store.get::<GuardianV2Config>().expect("Guardian config");
+    let config = base_config
+        .with_model_defaults(
+            model
+                .model_messages
+                .as_ref()
+                .and_then(|messages| messages.guardian_v2.as_ref()),
+        )
+        .expect("valid Guardian model defaults");
+    progress.begin(&model, &config);
     let mut score = cached_score(store).unwrap_or(SecurityRiskScore {
         scores: BTreeMap::from([("action_risk".to_owned(), 0.25)]),
         call_id: None,
@@ -4488,6 +4549,7 @@ fn seed_cached_score(
 fn observe_unscored_call(progress: &GuardianV2ScoreProgress, store: &ExtensionData) -> usize {
     progress.observe(&ToolStartInput {
         sampling_model: "gpt-5.5",
+        model_info: &invocation_model(store),
         serving_assessment: None,
         guardian_probe: None,
         permissions: Box::pin(async { Some(Default::default()) }),

@@ -246,7 +246,7 @@ impl McpToolCallCell {
                     // Image blocks can carry text as well as their image indication.
                     if self.result_kind() == McpResultKind::NodeRepl
                         && block.is_image
-                        && block.text().is_some()
+                        && block.has_text()
                     {
                         let marker = HyperlinkLine::new("Returned image".dim().into());
                         if mode == McpToolCallRenderMode::Display {
@@ -308,16 +308,16 @@ impl McpToolCallCell {
     ) -> Option<Cow<'a, str>> {
         let node_repl = self.result_kind() == McpResultKind::NodeRepl;
         if mode == McpToolCallRenderMode::Transcript {
-            return Some(Cow::Borrowed(block.render_full()));
+            return Some(Cow::Owned(block.render_full().to_string()));
         }
         if node_repl && self.success() == Some(true) {
-            let meaningful_output = block.text().and_then(|text| {
+            let meaningful_output: Option<Cow<'a, str>> = block.text().and_then(|text| {
                 if text.starts_with("Script completed\n") {
                     return text
                         .split_once("\nOutput:\n")
-                        .map(|(_, output)| Cow::Borrowed(output));
+                        .map(|(_, output)| Cow::Owned(output.to_owned()));
                 }
-                serde_json::from_str::<NodeReplExecOutput>(text)
+                serde_json::from_str::<NodeReplExecOutput>(&text)
                     .ok()
                     .filter(|output| output.exit_code == 0)
                     .map(|output| Cow::Owned(output.output))
@@ -330,22 +330,22 @@ impl McpToolCallCell {
                         .unwrap_or(output),
                 ),
                 None => Some(block.text().map_or_else(
-                    || block.render(),
+                    || Cow::Owned(block.render()),
                     |text| {
-                        format_json_compact(text)
+                        format_json_compact(&text)
                             .map(Cow::Owned)
-                            .unwrap_or(Cow::Borrowed(text))
+                            .unwrap_or_else(|| Cow::Owned(text.to_string()))
                     },
                 )),
             }
         } else if node_repl && let Some(output) = block.text() {
             Some(
-                format_json_compact(output)
+                format_json_compact(&output)
                     .map(Cow::Owned)
-                    .unwrap_or(Cow::Borrowed(output)),
+                    .unwrap_or_else(|| Cow::Owned(output.to_string())),
             )
         } else {
-            Some(block.render())
+            Some(Cow::Owned(block.render()))
         }
     }
 }
@@ -400,7 +400,7 @@ impl HistoryCell for McpToolCallCell {
                 Ok(McpToolResult { content, .. }) => {
                     for block in content {
                         let text = block.render_full();
-                        lines.extend(raw_lines_from_source(text));
+                        lines.extend(raw_lines_from_source(&text));
                     }
                 }
                 Err(err) => lines.push(Line::from(format!("Error: {err}"))),

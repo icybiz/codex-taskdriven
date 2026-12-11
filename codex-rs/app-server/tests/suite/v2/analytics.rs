@@ -133,6 +133,7 @@ async fn native_counts_follow_completed_messages_without_request_replay(
                     collaboration_mode: Some(CollaborationMode {
                         mode,
                         settings: Settings {
+                            model_routing: Default::default(),
                             model: "mock-model".into(),
                             reasoning_effort: None,
                             developer_instructions: None,

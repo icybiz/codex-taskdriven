@@ -3060,7 +3060,11 @@ fn thread_start_params_with_reviewer(
         .flatten();
     let model = launch.model.take();
     let service_tier = launch.service_tier.take();
-    let overrides = launch.into_request();
+    let mut overrides = launch.into_request();
+    overrides.get_or_insert_default().insert(
+        "model_routing".into(),
+        serde_json::json!(config.model_routing.as_str()),
+    );
     ThreadStartParams {
         model,
         model_provider: provider_selection::explicit_provider(config),
@@ -3136,6 +3140,7 @@ fn thread_resume_params_from_config(
             )
         })
         .flatten();
+    let restore_model_settings = matches!(&model_settings, ResumeModelSettings::RestoreFromThread);
     let (model, model_provider, effort) = match model_settings {
         ResumeModelSettings::Launch { model, effort } => (
             model,
@@ -3149,7 +3154,15 @@ fn thread_resume_params_from_config(
     };
     launch.effort = effort;
     let service_tier = launch.service_tier.take();
-    let config_overrides = launch.into_request();
+    let mut config_overrides = launch.into_request();
+    if !restore_model_settings {
+        config_overrides.get_or_insert_default().insert(
+            "model_routing".into(),
+            serde_json::json!(config.model_routing.as_str()),
+        );
+    } else if let Some(overrides) = config_overrides.as_mut() {
+        overrides.remove("model_routing");
+    }
     let mut params = ThreadResumeParams {
         thread_id: thread_id.to_string(),
         model,
@@ -3201,18 +3214,25 @@ fn thread_fork_params_from_config(
             )
         })
         .flatten();
+    let model = launch.model.take();
+    let service_tier = launch.service_tier.take();
+    let mut overrides = launch.into_request();
+    overrides.get_or_insert_default().insert(
+        "model_routing".into(),
+        serde_json::json!(config.model_routing.as_str()),
+    );
     ThreadForkParams {
         thread_id: thread_id.to_string(),
-        model: launch.model.take(),
+        model,
         model_provider: provider_selection::explicit_provider(&config),
-        service_tier: launch.service_tier.take(),
+        service_tier,
         cwd: thread_cwd_from_config(&config, thread_params_mode, remote_cwd_override),
         runtime_workspace_roots: thread_params_mode.workspace_roots_from_config(&config),
         approval_policy: Some(config.permissions.approval_policy.value().into()),
         approvals_reviewer: approvals_reviewer_override_from_config(&config),
         sandbox,
         permissions,
-        config: launch.into_request(),
+        config: overrides,
         base_instructions: config.base_instructions.clone().filter(|_| {
             !matches!(
                 config.base_instructions_provenance,
@@ -3357,6 +3377,7 @@ async fn thread_session_state_from_thread_start_response(
         )?,
         response.instruction_source_path_uris(),
         response.reasoning_effort.clone(),
+        response.model_routing,
         local_settings,
     )
     .await?;
@@ -3400,9 +3421,19 @@ async fn thread_session_state_from_thread_resume_response(
         )?,
         response.instruction_source_path_uris(),
         response.reasoning_effort.clone(),
+        response.model_routing,
         local_settings,
     )
     .await?;
+    session.active_model = response.active_model.as_ref().map(|model| {
+        codex_app_server_protocol::TurnModelUpdatedNotification {
+            thread_id: response.thread.id.clone(),
+            turn_id: model.turn_id.clone(),
+            model: model.model.clone(),
+            effort: model.effort.clone(),
+            sequence: model.sequence,
+        }
+    });
     session.collaboration_mode = response.collaboration_mode.clone().map(Box::new);
     session.daybreak_enabled = response.thread.daybreak_enabled.unwrap_or(false);
     Ok(session)
@@ -3442,6 +3473,7 @@ async fn thread_session_state_from_thread_fork_response(
         )?,
         response.instruction_source_path_uris(),
         response.reasoning_effort.clone(),
+        response.model_routing,
         local_settings,
     )
     .await?;
@@ -3527,6 +3559,7 @@ async fn thread_session_state_from_thread_response(
     runtime_workspace_roots: Vec<PathUri>,
     instruction_source_paths: Vec<PathUri>,
     reasoning_effort: Option<codex_protocol::openai_models::ReasoningEffort>,
+    model_routing: codex_protocol::config_types::ModelRouting,
     local_settings: &LocalSettings,
 ) -> Result<ThreadSessionState, String> {
     let thread_id = ThreadId::from_string(thread_id)
@@ -3564,11 +3597,13 @@ async fn thread_session_state_from_thread_response(
         default_environment_cwd: crate::session_state::default_environment_cwd(
             environments.unwrap_or_default(),
         ),
+        active_model: None,
         thread_id,
         forked_from_id,
         fork_parent_title: None,
         thread_name,
         model,
+        model_routing,
         model_provider_id,
         service_tier,
         approval_policy,
@@ -3580,6 +3615,7 @@ async fn thread_session_state_from_thread_response(
         instruction_source_paths,
         reasoning_effort,
         collaboration_mode: None,
+        personality: None,
         message_history: Some(MessageHistoryMetadata {
             log_id,
             entry_count,
@@ -4279,6 +4315,7 @@ mod tests {
                 Some(codex_protocol::config_types::CollaborationMode {
                     mode: codex_protocol::config_types::ModeKind::Plan,
                     settings: codex_protocol::config_types::Settings {
+                        model_routing: Default::default(),
                         model: "local-plan-model".to_string(),
                         reasoning_effort: Some(ReasoningEffort::High),
                         developer_instructions: Some("local plan instructions".to_string()),
@@ -4950,6 +4987,7 @@ mod tests {
         assert_eq!(fork.service_tier, expected_service_tier);
         let string = |value: &str| serde_json::Value::String(value.to_string());
         let expected_config = HashMap::from([
+            ("model_routing".to_string(), string("fixed")),
             ("model_reasoning_effort".to_string(), string("high")),
             ("bypass_hook_trust".to_string(), true.into()),
         ]);
@@ -5634,6 +5672,8 @@ mod tests {
         let forked_from_id = ThreadId::new();
         let read_only_profile = PermissionProfile::read_only();
         let mut response = ThreadResumeResponse {
+            active_model: None,
+            model_routing: codex_protocol::config_types::ModelRouting::Fixed,
             disabled_plugin_ids: Vec::new(),
             thread: codex_app_server_protocol::Thread {
                 originator: None,
@@ -5736,6 +5776,7 @@ mod tests {
             collaboration_mode: Some(codex_protocol::config_types::CollaborationMode {
                 mode: codex_protocol::config_types::ModeKind::Plan,
                 settings: codex_protocol::config_types::Settings {
+                    model_routing: Default::default(),
                     model: "gpt-5.5".to_string(),
                     reasoning_effort: None,
                     developer_instructions: Some("Keep planning".to_string()),
@@ -5999,6 +6040,7 @@ mod tests {
             Vec::new(),
             Vec::new(),
             /*reasoning_effort*/ None,
+            codex_protocol::config_types::ModelRouting::Fixed,
             &crate::test_support::client_settings(&config),
         )
         .await
@@ -6037,6 +6079,7 @@ mod tests {
             Vec::new(),
             Vec::new(),
             /*reasoning_effort*/ None,
+            codex_protocol::config_types::ModelRouting::Fixed,
             &crate::test_support::client_settings(&config),
         )
         .await

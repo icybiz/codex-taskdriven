@@ -1353,13 +1353,11 @@ fn parent_review_messages(model: &mut ModelInfo) -> &mut AutoReviewMessages {
 #[derive(Clone, Copy)]
 enum ModelSafetyChange {
     Cyber,
-    NodeReplReview,
     NodeReplDisabled,
     ReviewerOverride,
 }
 
 #[test_case(ModelSafetyChange::Cyber, "the destination changes the admitted Guardian rejection policy"; "Cyber rejection policy")]
-#[test_case(ModelSafetyChange::NodeReplReview, "the destination changes the admitted node REPL review requirement"; "node REPL review")]
 #[test_case(ModelSafetyChange::NodeReplDisabled, "the destination changes the admitted node REPL availability restriction"; "node REPL availability")]
 #[test_case(ModelSafetyChange::ReviewerOverride, "the destination changes the explicit Guardian reviewer model"; "explicit reviewer")]
 #[tokio::test]
@@ -1373,7 +1371,6 @@ async fn model_safety_changes_must_match_the_admitted_authority(
         ModelSafetyChange::Cyber => {
             destination.model_specialty = Some(MODEL_SPECIALTY_CYBER.to_string());
         }
-        ModelSafetyChange::NodeReplReview => destination.node_repl_auto_review_required = true,
         ModelSafetyChange::NodeReplDisabled => destination.node_repl_disabled = true,
         ModelSafetyChange::ReviewerOverride => {
             destination.auto_review_model_override = Some("required-reviewer".to_string());

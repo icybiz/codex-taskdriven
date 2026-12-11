@@ -27,9 +27,8 @@ impl ExecCell {
         {
             let retained = output.line_counts().1;
             let clipped = output
-                .lines()
-                .rev()
-                .take(DETAIL_PREVIEW_LINES)
+                .preview_tail_lines(DETAIL_PREVIEW_LINES)
+                .iter()
                 .filter(|raw| ansi_escape_line(raw.as_ref()).width() + 4 > usize::from(width))
                 .count();
             let hidden = retained.saturating_sub(DETAIL_PREVIEW_LINES) + clipped;
@@ -58,9 +57,12 @@ impl ExecCell {
             .as_ref()
             .is_some_and(|output| {
                 output.line_counts().1 > DETAIL_PREVIEW_LINES
-                    || output.transcript_lines().any(|line| {
-                        ansi_escape_line(line.as_ref()).width() + 4 > usize::from(width)
-                    })
+                    || output
+                        .preview_tail_lines(DETAIL_PREVIEW_LINES)
+                        .iter()
+                        .any(|line| {
+                            ansi_escape_line(line.as_ref()).width() + 4 > usize::from(width)
+                        })
             })
             .then_some(ActivityDisclosure::Generic)
     }
@@ -71,9 +73,10 @@ impl ExecCell {
         };
         if call.is_unified_exec_interaction()
             && !self.is_active()
-            && call.output.as_ref().is_some_and(|output| {
-                output.exit_code == 0 && output.lines().all(|line| line.trim().is_empty())
-            })
+            && call
+                .output
+                .as_ref()
+                .is_some_and(|output| output.exit_code == 0 && output.is_blank())
         {
             return Vec::new();
         }
@@ -111,8 +114,8 @@ impl ExecCell {
         }
         let mut lines = vec![clipped_line(header, width)];
         if let Some(output) = &call.output {
-            let tail: Vec<_> = output.lines().rev().take(DETAIL_PREVIEW_LINES).collect();
-            for (index, raw) in tail.into_iter().rev().enumerate() {
+            let tail = output.preview_tail_lines(DETAIL_PREVIEW_LINES);
+            for (index, raw) in tail.into_iter().enumerate() {
                 let mut line = ansi_escape_line(raw.as_ref());
                 line.spans.insert(
                     /*index*/ 0,

@@ -3,6 +3,7 @@
 //! The wire result can contain multi-megabyte image, audio, or resource bodies. Validate each
 //! block once with the MCP model, then retain only what history rendering actually displays.
 
+use crate::display_text::DisplayText;
 use crate::text_formatting::format_json_compact;
 use base64::Engine;
 use codex_protocol::mcp::CallToolResult;
@@ -13,6 +14,7 @@ use rmcp::model::ResourceContents;
 use serde::Deserialize;
 use std::borrow::Cow;
 use std::io::Cursor;
+use std::sync::Arc;
 use tracing::error;
 
 #[derive(Clone, Copy, Eq, PartialEq)]
@@ -33,14 +35,14 @@ pub(super) struct McpContentBlock {
     display: McpContentDisplay,
     pub(super) is_image: bool,
     /// Code mode uses a top-level `text` field even on malformed or non-text blocks.
-    original_text: Option<String>,
+    original_text: Option<DisplayText>,
 }
 
 #[derive(Debug)]
 enum McpContentDisplay {
-    Text(String),
+    Text(DisplayText),
     Summary(Cow<'static, str>),
-    Json(String),
+    Json(DisplayText),
 }
 
 impl McpToolResult {
@@ -64,10 +66,10 @@ impl McpToolResult {
                     (_, McpResultKind::NodeRepl) => block
                         .get("text")
                         .and_then(serde_json::Value::as_str)
-                        .map(str::to_owned),
+                        .map(|text| text.to_owned().into()),
                 };
                 let display = match parsed {
-                    Ok(ContentBlock::Text(text)) => McpContentDisplay::Text(text.text),
+                    Ok(ContentBlock::Text(text)) => McpContentDisplay::Text(text.text.into()),
                     Ok(ContentBlock::Image(image)) => {
                         // Computer activity previews require a valid image. Stop decoding once
                         // one has been found; the result text only retains a readable marker.
@@ -92,7 +94,7 @@ impl McpToolResult {
                     Ok(ContentBlock::ResourceLink(link)) => {
                         McpContentDisplay::Summary(format!("link: {}", link.uri).into())
                     }
-                    Ok(_) | Err(_) => McpContentDisplay::Json(block.to_string()),
+                    Ok(_) | Err(_) => McpContentDisplay::Json(block.to_string().into()),
                 };
                 McpContentBlock {
                     display,
@@ -112,15 +114,15 @@ impl McpToolResult {
 
 impl McpContentBlock {
     /// Returns all retained text, with honest markers for media and embedded resource bodies.
-    pub(super) fn render_full(&self) -> &str {
+    pub(super) fn render_full(&self) -> Arc<str> {
         if let Some(text) = &self.original_text {
-            return text.trim_end_matches('\n');
+            return trim_trailing_newlines(text.read());
         }
         match &self.display {
             McpContentDisplay::Text(text) | McpContentDisplay::Json(text) => {
-                text.trim_end_matches('\n')
+                trim_trailing_newlines(text.read())
             }
-            McpContentDisplay::Summary(summary) => summary,
+            McpContentDisplay::Summary(summary) => Arc::from(summary.as_ref()),
         }
     }
 
@@ -130,26 +132,37 @@ impl McpContentBlock {
     /// Valid text blocks reuse their display storage. Only node_repl and cua_repl retain this extra
     /// field on malformed or non-text blocks, where it takes precedence over the usual display
     /// content.
-    pub(super) fn text(&self) -> Option<&str> {
+    pub(super) fn text(&self) -> Option<Arc<str>> {
         match &self.display {
-            McpContentDisplay::Text(text) => Some(text),
+            McpContentDisplay::Text(text) => Some(text.read()),
             McpContentDisplay::Summary(_) | McpContentDisplay::Json(_) => {
-                self.original_text.as_deref()
+                self.original_text.as_ref().map(DisplayText::read)
             }
         }
     }
 
+    pub(super) fn has_text(&self) -> bool {
+        matches!(self.display, McpContentDisplay::Text(_)) || self.original_text.is_some()
+    }
+
     /// Formats the complete text or fallback JSON. The caller applies a single preview limit
     /// across all blocks, while transcript and raw output retain the full result.
-    pub(super) fn render(&self) -> Cow<'_, str> {
+    pub(super) fn render(&self) -> String {
         match &self.display {
             McpContentDisplay::Text(text) | McpContentDisplay::Json(text) => {
-                format_json_compact(text)
-                    .map(Cow::Owned)
-                    .unwrap_or(Cow::Borrowed(text))
+                let text = text.read();
+                format_json_compact(&text).unwrap_or_else(|| text.to_string())
             }
-            McpContentDisplay::Summary(summary) => Cow::Borrowed(summary),
+            McpContentDisplay::Summary(summary) => summary.to_string(),
         }
+    }
+}
+
+fn trim_trailing_newlines(text: Arc<str>) -> Arc<str> {
+    if text.ends_with('\n') {
+        Arc::from(text.trim_end_matches('\n'))
+    } else {
+        text
     }
 }
 

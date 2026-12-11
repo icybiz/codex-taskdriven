@@ -46,6 +46,29 @@ pub(crate) struct LogicalLineSource {
 }
 
 impl LogicalLineSource {
+    /// Charge shared provenance again: evicting early is preferable to retaining hidden text.
+    pub(crate) fn retained_bytes(&self, depth: usize) -> usize {
+        if depth > 16 {
+            return usize::MAX;
+        }
+        let mut bytes = std::mem::size_of::<Self>()
+            .saturating_add(self.text.len())
+            .saturating_add(std::mem::size_of_val(self.styles.as_ref()));
+        bytes = bytes.saturating_add(
+            self.continuation_indent.spans.capacity() * std::mem::size_of::<Span<'static>>(),
+        );
+        for span in &self.continuation_indent.spans {
+            bytes = bytes.saturating_add(span.content.len());
+        }
+        if let Some(copy) = &self.copy {
+            bytes = bytes.saturating_add(copy.retained_bytes(depth + 1));
+        }
+        if let Some(body) = &self.labelled_body {
+            bytes = bytes.saturating_add(body.1.retained_bytes(depth + 1));
+        }
+        bytes
+    }
+
     pub(crate) fn new(text: String) -> Self {
         let end = text.len();
         Self {

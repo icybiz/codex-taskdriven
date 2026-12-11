@@ -197,6 +197,34 @@ impl CopyLine {
         self.prefix != self.continuation
     }
 
+    pub(crate) fn retained_bytes(&self, depth: usize) -> usize {
+        if depth > 16 {
+            return usize::MAX;
+        }
+        let mut bytes = std::mem::size_of::<Self>()
+            .saturating_add(self.prefix.capacity())
+            .saturating_add(self.continuation.capacity())
+            .saturating_add(self.item_prefix.capacity())
+            .saturating_add(self.code_source.as_ref().map_or(0, |source| source.len()))
+            .saturating_add(self.quote_source.as_ref().map_or(0, |source| source.len()))
+            .saturating_add(
+                self.runs.capacity() * std::mem::size_of::<(Range<usize>, Vec<Inline>)>(),
+            )
+            .saturating_add(self.literal_ranges.capacity() * std::mem::size_of::<Range<usize>>());
+        for (_, inline) in &self.runs {
+            bytes = bytes.saturating_add(inline.capacity() * std::mem::size_of::<Inline>());
+            for mark in inline {
+                if let Inline::Link(destination) = mark {
+                    bytes = bytes.saturating_add(destination.len());
+                }
+            }
+        }
+        if let Some(table) = &self.table {
+            bytes = bytes.saturating_add(table.retained_bytes(depth + 1));
+        }
+        bytes
+    }
+
     pub(crate) fn push(&mut self, length: usize, inline: &[Inline]) {
         if length == 0 {
             return;

@@ -886,6 +886,9 @@
             "auth_elicitation": {
               "type": "boolean"
             },
+            "autonomous_work_phase": {
+              "type": "boolean"
+            },
             "background_paginated_rollout_migration": {
               "type": "boolean"
             },
@@ -1658,6 +1661,9 @@
         },
         "model_reasoning_summary": {
           "$ref": "#/definitions/ReasoningSummary"
+        },
+        "model_routing": {
+          "$ref": "#/definitions/ModelRouting"
         },
         "model_verbosity": {
           "$ref": "#/definitions/Verbosity"
@@ -3635,6 +3641,14 @@
         }
       },
       "type": "object"
+    },
+    "ModelRouting": {
+      "description": "Only TaskDriven enables automatic work-phase transitions. Older settings without a routing policy retain ordinary fixed-model behavior.",
+      "enum": [
+        "fixed",
+        "taskDriven"
+      ],
+      "type": "string"
     },
     "MultiAgentV2ConfigToml": {
       "additionalProperties": false,
@@ -8488,6 +8502,9 @@
         "auth_elicitation": {
           "type": "boolean"
         },
+        "autonomous_work_phase": {
+          "type": "boolean"
+        },
         "background_paginated_rollout_migration": {
           "type": "boolean"
         },
@@ -9446,6 +9463,14 @@
     "model_reasoning_summary": {
       "$ref": "#/definitions/ReasoningSummary"
     },
+    "model_routing": {
+      "allOf": [
+        {
+          "$ref": "#/definitions/ModelRouting"
+        }
+      ],
+      "description": "Whether model selection is fixed or routed by the TaskDriven extension."
+    },
     "model_verbosity": {
       "allOf": [
         {
@@ -9510,6 +9535,14 @@
         }
       ],
       "description": "Deprecated: `friendly` and `pragmatic` no longer select a style."
+    },
+    "plain_transcript": {
+      "allOf": [
+        {
+          "$ref": "#/definitions/AbsolutePathBuf"
+        }
+      ],
+      "description": "Append user prompts and visible Codex responses to this plain-text file. The TUI accepts this only from user-owned configuration layers or its dedicated CLI flag."
     },
     "plan_mode_reasoning_effort": {
       "$ref": "#/definitions/ReasoningEffort"
@@ -9712,6 +9745,10 @@
       ],
       "default": null,
       "description": "Windows-specific configuration."
+    },
+    "yolo": {
+      "description": "Apply the same unrestricted execution policy as the `--yolo` CLI flag. The TUI accepts this only from user-owned configuration layers; explicit CLI approval or sandbox flags take precedence.",
+      "type": "boolean"
     }
   },
   "title": "ConfigToml",

@@ -71,20 +71,20 @@ impl GuardianApprovalReviewer {
         {
             return ApprovalDecision::AskUser;
         }
-        let model = input
-            .thread_store
-            .get::<codex_protocol::openai_models::ModelInfo>();
+        let model = Some(std::sync::Arc::new(input.model_info.clone()));
         let has_explicit_guardian_provider = config.guardian_model_provider.is_some();
         let guardian_classifier_result =
             GuardianV2Config::explicit_guardian_classifier_model(config, input.thread_store).await;
-        let guardian_config = input
+        let base_guardian_config = input
             .thread_store
             .get::<GuardianV2Config>()
             .map(|config| (*config).clone())
-            .map_or_else(|| GuardianV2Config::resolve(config), Ok)
+            .map_or_else(|| GuardianV2Config::resolve(config), Ok);
+        let guardian_config = base_guardian_config
+            .clone()
             .and_then(|config| match &guardian_classifier_result {
                 Ok(Some(model)) => config.with_classifier_defaults(Some(model)),
-                Ok(None) => Ok(config),
+                Ok(None) => config.with_classifier_defaults(Some(input.model_info)),
                 Err(error) => Err(error.clone()),
             })
             .ok();
@@ -95,8 +95,8 @@ impl GuardianApprovalReviewer {
             model.as_deref()
         };
         let requirements = config.config_layer_stack.requirements();
-        let mut policy = guardian_config.as_ref().map_or_else(
-            || {
+        let mut policy = base_guardian_config.as_ref().map_or_else(
+            |_| {
                 codex_config::GuardianPolicyLoader::new(Some(
                     &codex_features::FeatureToml::Enabled(true),
                 ))
@@ -119,10 +119,7 @@ impl GuardianApprovalReviewer {
             .await
             .config_layer_stack
             .requirements()
-            .constrain_guardian_policy(
-                &mut policy,
-                model.as_ref().map(|model| model.slug.as_str()),
-            );
+            .constrain_guardian_policy(&mut policy, Some(input.model_info.slug.as_str()));
         let mode = policy.review_mode(input.category);
         if mode != GuardianReviewMode::Adaptive {
             record_fast_decision(input.metrics.as_deref(), "deferred", "out_of_scope");
@@ -244,6 +241,10 @@ async fn cached_evidence(
         record_fast_decision(metrics, "deferred", "missing_score");
         return Err(GuardianReviewReason::MissingScore);
     };
+    if !cache.progress.matches(input.model_info, config) {
+        record_fast_decision(metrics, "deferred", "model_changed");
+        return Err(GuardianReviewReason::AuthorizationChanged);
+    }
     // Elicitations and intercepted execs can expand beyond the original scored action.
     let action = codex_guardian_context::action_for_review(input.action.clone());
     let max_action_bytes = TruncationPolicy::Tokens(config.max_action_tokens).byte_budget();
@@ -321,6 +322,10 @@ async fn cached_evidence(
     let Ok(current) = ScoreAuthorization::current(thread, permissions).await else {
         record_fast_decision(metrics, "deferred", "root_evidence_unavailable");
         return Err(GuardianReviewReason::AuthorizationChanged);
+    };
+    let current = ScoreAuthorization {
+        model: Some(std::sync::Arc::new(input.model_info.clone())),
+        ..current
     };
     // Classification may publish or fail while authorization and live policy are collected.
     let permitted = constrained_live_policy(thread, store, policy).await;

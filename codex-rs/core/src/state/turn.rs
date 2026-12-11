@@ -31,6 +31,7 @@ use codex_protocol::protocol::Event;
 use codex_protocol::protocol::EventMsg;
 use codex_protocol::protocol::ReviewDecision;
 use codex_protocol::protocol::TokenUsage;
+use codex_protocol::protocol::TurnModelUpdatedEvent;
 
 /// Metadata about the currently running turn.
 pub(crate) struct ActiveTurn {
@@ -137,6 +138,8 @@ pub(crate) struct TurnState {
     /// The last step captured for execution or selected from a speculative fallback.
     /// Remains absent until a step is captured; standalone local compaction has no step.
     pub(crate) last_known_step_context: Option<Arc<StepContext>>,
+    /// Latest model request snapshot for the active turn's user-visible route.
+    pub(crate) last_model_request: Option<TurnModelUpdatedEvent>,
 }
 
 pub(crate) struct PendingApproval {

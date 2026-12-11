@@ -219,7 +219,7 @@ pub(crate) trait HistoryCell: std::fmt::Debug + Send + Sync + Any {
     }
 
     /// Original Markdown for semantic copy targets, independent of presentation.
-    fn copy_source(&self) -> Option<&str> {
+    fn copy_source(&self) -> Option<std::sync::Arc<str>> {
         None
     }
 

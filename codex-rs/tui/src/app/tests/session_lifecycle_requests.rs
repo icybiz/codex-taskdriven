@@ -1374,7 +1374,10 @@ async fn quiet_cloud_recovery_keeps_the_draft() -> Result<()> {
                 .iter()
                 .filter_map(|c| c.copy_source())
                 .filter(|s| s.starts_with("Finished"));
-            assert_eq!(rendered.collect::<Vec<_>>(), [expected]);
+            assert_eq!(
+                rendered.map(|s| s.to_string()).collect::<Vec<_>>(),
+                [expected]
+            );
         }
         if later || matches!(case, FinishedLive | ScopedFragment) {
             let copied = app.chat_widget.last_agent_markdown_text();
@@ -1416,12 +1419,7 @@ async fn quiet_cloud_recovery_keeps_the_draft() -> Result<()> {
                 insta::allow_duplicates! { insta::assert_snapshot!(prompts.join("\n"), @"Earlier prompt"); }
                 let texts = app.transcript_cells.iter().filter_map(|c| c.copy_source());
                 let value = "Before the visible window";
-                assert!(
-                    texts
-                        .filter(|s| s.trim() == value)
-                        .map(str::trim)
-                        .eq([value])
-                );
+                assert!(texts.filter(|s| s.trim() == value).count() == 1);
             } else {
                 assert_eq!(app.transcript_cells.len(), cells);
                 assert_eq!(saved.items, saved_turns[0].items);
@@ -1522,12 +1520,12 @@ async fn quiet_cloud_recovery_keeps_the_draft() -> Result<()> {
                     .transcript_cells
                     .iter()
                     .filter_map(|c| c.copy_source())
-                    .filter(|s| s.starts_with("Finish") || *s == "Later item");
+                    .filter(|s| s.starts_with("Finish") || s.as_ref() == "Later item");
                 let mut replies = vec![expected];
                 if neighbor {
                     replies.push("Later item");
                 }
-                assert_eq!(rendered.collect::<Vec<_>>(), replies);
+                assert_eq!(rendered.map(|s| s.to_string()).collect::<Vec<_>>(), replies);
                 assert_eq!(
                     app.chat_widget.last_agent_markdown_text(),
                     replies.last().copied()
@@ -1557,7 +1555,10 @@ async fn quiet_cloud_recovery_keeps_the_draft() -> Result<()> {
                 .iter()
                 .filter_map(|c| c.copy_source())
                 .filter(|s| s.starts_with("Fin"));
-            assert_eq!(replies.collect::<Vec<_>>(), ["Finished remotely"]);
+            assert_eq!(
+                replies.map(|s| s.to_string()).collect::<Vec<_>>(),
+                ["Finished remotely"]
+            );
             assert_eq!(
                 app.chat_widget.last_agent_markdown_text(),
                 Some("Finished remotely")

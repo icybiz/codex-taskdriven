@@ -53,6 +53,7 @@ fn settings_item(
                 collaboration_mode: CollaborationMode {
                     mode: ModeKind::Default,
                     settings: Settings {
+                        model_routing: Default::default(),
                         model: "gpt-5".to_string(),
                         reasoning_effort: None,
                         developer_instructions: None,
@@ -93,6 +94,7 @@ fn turn_context_item(
 #[test]
 fn latest_settings_snapshot_wins() {
     let expected = PersistedResumeSettings {
+        model_routing: Default::default(),
         approval_policy: AskForApproval::OnRequest,
         approvals_reviewer: Some(ApprovalsReviewer::AutoReview),
         active_permission_profile: Some(ActivePermissionProfile::new("dev")),
@@ -119,6 +121,7 @@ fn latest_settings_snapshot_wins() {
 #[test]
 fn latest_turn_context_wins_over_earlier_settings_update() {
     let expected = PersistedResumeSettings {
+        model_routing: Default::default(),
         approval_policy: AskForApproval::UnlessTrusted,
         approvals_reviewer: Some(ApprovalsReviewer::User),
         active_permission_profile: Some(ActivePermissionProfile::read_only()),
@@ -225,6 +228,7 @@ fn older_reviewer_is_used_when_latest_turn_context_omits_it() {
     assert_eq!(
         latest_persisted_resume_settings(&history),
         Some(PersistedResumeSettings {
+            model_routing: Default::default(),
             approval_policy: AskForApproval::OnRequest,
             approvals_reviewer: Some(ApprovalsReviewer::AutoReview),
             active_permission_profile: None,

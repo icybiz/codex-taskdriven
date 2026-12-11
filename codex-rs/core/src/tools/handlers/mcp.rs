@@ -468,7 +468,10 @@ impl CoreToolRuntime for McpHandler {
             .services
             .executed_tool_calls
             .record_accepted_result(&invocation.source, &invocation.call_id, result);
-        let evidence_mode = node_repl_review_evidence_mode(&invocation.turn);
+        let evidence_mode = node_repl_review_evidence_mode(
+            &invocation.turn,
+            &invocation.step_context.settings.model_info,
+        );
         let cell_id = match &invocation.source {
             ToolCallSource::CodeMode { cell_id, .. } => Some(cell_id.as_str()),
             ToolCallSource::Direct if evidence_mode == NodeReplReviewEvidenceMode::Multimodal => {

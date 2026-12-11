@@ -1865,3 +1865,17 @@ async fn async_compaction_config() {
         assert_eq!(actual, expected, "{settings}");
     }
 }
+
+#[test]
+fn config_toml_deserializes_yolo_and_plain_transcript() {
+    let toml = r#"
+yolo = true
+plain_transcript = "/tmp/codex-plain-transcript.txt"
+"#;
+    let cfg: ConfigToml = toml::from_str(toml).expect("hardened Codex settings should deserialize");
+    assert_eq!(cfg.yolo, Some(true));
+    assert_eq!(
+        cfg.plain_transcript.as_ref().map(AsRef::as_ref),
+        Some(std::path::Path::new("/tmp/codex-plain-transcript.txt"))
+    );
+}

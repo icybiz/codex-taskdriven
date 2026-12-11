@@ -208,6 +208,7 @@ fn legacy_collaboration_mode_snapshots_refresh_catalog_messages_once() {
 
 fn settings(instructions: Option<&str>) -> Settings {
     Settings {
+        model_routing: Default::default(),
         model: "test-model".to_string(),
         reasoning_effort: None,
         developer_instructions: instructions.map(str::to_string),

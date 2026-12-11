@@ -42,7 +42,7 @@ impl TranscriptView {
                         .join("\n");
                     crate::markdown_render::followup_labels(&markdown).into_owned()
                 } else {
-                    cell.copy_source()?.to_owned()
+                    cell.copy_source()?.to_string()
                 };
                 Some((EntryKey::cell(cell), Arc::from(text)))
             }),
@@ -150,10 +150,10 @@ impl TranscriptView {
             }
             ranges.sort_by_key(|(range, _, _)| (range.start, std::cmp::Reverse(range.end)));
             if let Some(source) = user
-                .map(|user| user.message.as_str())
+                .map(|user| Arc::<str>::from(user.message.as_str()))
                 .or_else(|| cells[index].copy_source())
             {
-                let targets = crate::markdown::extract_copy_targets(source);
+                let targets = crate::markdown::extract_copy_targets(&source);
                 let mut codes = targets
                     .iter()
                     .filter_map(|target| match target {
@@ -165,7 +165,7 @@ impl TranscriptView {
                     .collect::<Vec<_>>();
                 let mut depth = 0;
                 let mut quotes = Vec::new();
-                for (event, span) in pulldown_cmark::Parser::new(source).into_offset_iter() {
+                for (event, span) in pulldown_cmark::Parser::new(&source).into_offset_iter() {
                     match event {
                         pulldown_cmark::Event::Start(pulldown_cmark::Tag::BlockQuote) => {
                             if depth == 0 {

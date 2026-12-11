@@ -165,6 +165,7 @@ members = [
     "state",
     "statsig",
     "terminal-detection",
+    "taskdriven",
     "test-binary-support",
     "thread-manager-sample",
     "thread-context-ids",
@@ -312,6 +313,7 @@ codex-skills = { path = "skills" }
 codex-state = { path = "state" }
 codex-statsig = { path = "statsig" }
 codex-terminal-detection = { path = "terminal-detection" }
+codex-taskdriven = { path = "taskdriven" }
 codex-test-binary-support = { path = "test-binary-support" }
 codex-thread-context-ids = { path = "thread-context-ids" }
 codex-thread-context-ids-test-support = { path = "thread-context-ids/tests/support" }

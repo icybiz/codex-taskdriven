@@ -957,9 +957,13 @@ async fn delayed_classification_skips_after_newer_score_and_history_complete() -
         arguments: r#"{"path":"README.md"}"#.to_owned(),
     };
     let history = fixture.test.codex.conversation_history_snapshot().await;
+    let model_info = store
+        .get::<codex_protocol::openai_models::ModelInfo>()
+        .expect("parent model metadata");
     let observe = |call_id, permissions| {
         fixture.registry.tool_lifecycle_contributors()[0].on_tool_start(ToolStartInput {
             sampling_model: "gpt-5.5",
+            model_info: &model_info,
             serving_assessment: None,
             guardian_probe: Some(true),
             permissions,

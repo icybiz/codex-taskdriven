@@ -46,6 +46,7 @@ pub(crate) async fn notify_tool_start(
         contributor
             .on_tool_start(ToolStartInput {
                 sampling_model: &invocation.step_context.settings.model_info.slug,
+                model_info: &invocation.step_context.settings.model_info,
                 serving_assessment: invocation
                     .step_context
                     .serving_assessment

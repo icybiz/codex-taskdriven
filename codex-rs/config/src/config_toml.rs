@@ -44,6 +44,7 @@ use codex_model_provider_info::OLLAMA_OSS_PROVIDER_ID;
 use codex_model_provider_info::OPENAI_PROVIDER_ID;
 use codex_protocol::config_types::AutoCompactTokenLimitScope;
 use codex_protocol::config_types::ForcedLoginMethod;
+use codex_protocol::config_types::ModelRouting;
 use codex_protocol::config_types::Personality;
 use codex_protocol::config_types::ReasoningSummary;
 use codex_protocol::config_types::SandboxMode;
@@ -177,6 +178,8 @@ pub struct RolloutTraceToml {
 pub struct ConfigToml {
     /// Optional override of model selection.
     pub model: Option<String>,
+    /// Whether model selection is fixed or routed by the TaskDriven extension.
+    pub model_routing: Option<ModelRouting>,
     /// Default Daybreak preference for new threads and non-interactive turns.
     pub daybreak: Option<bool>,
     /// Review model override used by the `/review` feature.
@@ -204,6 +207,11 @@ pub struct ConfigToml {
     /// Default approval policy for executing commands.
     #[schemars(with = "Option<crate::schema::ConfigAskForApproval>")]
     pub approval_policy: Option<AskForApproval>,
+
+    /// Apply the same unrestricted execution policy as the `--yolo` CLI flag.
+    /// The TUI accepts this only from user-owned configuration layers; explicit
+    /// CLI approval or sandbox flags take precedence.
+    pub yolo: Option<bool>,
 
     /// Configures who approval requests are routed to for review once they have
     /// been escalated. This does not disable separate safety checks such as
@@ -256,6 +264,11 @@ pub struct ConfigToml {
     /// Optional external command to spawn for end-user notifications.
     #[serde(default)]
     pub notify: Option<Vec<String>>,
+
+    /// Append user prompts and visible Codex responses to this plain-text file.
+    /// The TUI accepts this only from user-owned configuration layers or its
+    /// dedicated CLI flag.
+    pub plain_transcript: Option<AbsolutePathBuf>,
 
     /// System instructions.
     pub instructions: Option<String>,

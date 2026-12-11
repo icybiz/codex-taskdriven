@@ -2911,6 +2911,7 @@ async fn inheriting_fork_preserves_parent_config(history_mode: ThreadHistoryMode
         collaboration_mode: Some(CollaborationMode {
             mode: ModeKind::Plan,
             settings: Settings {
+                model_routing: Default::default(),
                 model: model.id.clone(),
                 reasoning_effort: Some(ReasoningEffort::High),
                 developer_instructions: Some("Keep the parent's planning instructions.".into()),

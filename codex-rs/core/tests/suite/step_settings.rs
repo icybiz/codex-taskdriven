@@ -185,7 +185,7 @@ fn direct_tool_settings_test() -> TestCodexBuilder {
     })
 }
 
-fn paused_response(response_id: &str, call_id: &str) -> String {
+pub(super) fn paused_response(response_id: &str, call_id: &str) -> String {
     sse(vec![
         ev_response_created(response_id),
         pause_call(call_id),
@@ -215,7 +215,7 @@ fn pause_call(call_id: &str) -> Value {
     )
 }
 
-async fn start_paused_turn(thread: &CodexThread) -> Result<RequestUserInputEvent> {
+pub(super) async fn start_paused_turn(thread: &CodexThread) -> Result<RequestUserInputEvent> {
     thread
         .start_or_steer_turn(TurnInputRequest::user_input(vec![UserInput::Text {
             text: "pause before continuing".into(),
@@ -229,7 +229,7 @@ async fn start_paused_turn(thread: &CodexThread) -> Result<RequestUserInputEvent
     .await)
 }
 
-async fn answer_paused_turn(
+pub(super) async fn answer_paused_turn(
     thread: &Arc<CodexThread>,
     request: &RequestUserInputEvent,
 ) -> Result<()> {

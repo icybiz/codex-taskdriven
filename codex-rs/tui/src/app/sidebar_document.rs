@@ -82,8 +82,8 @@ struct FileCell {
 }
 
 impl HistoryCell for FileCell {
-    fn copy_source(&self) -> Option<&str> {
-        Some(&self.source)
+    fn copy_source(&self) -> Option<std::sync::Arc<str>> {
+        Some(std::sync::Arc::from(self.source.as_str()))
     }
 
     fn display_lines(&self, width: u16) -> Vec<Line<'static>> {
@@ -334,7 +334,7 @@ impl Document {
             Ok(DocumentContent::Image(image)) => State::Image(image),
             Ok(DocumentContent::Text(source)) => {
                 if let State::Ready { cells, .. } = &self.state
-                    && cells[0].copy_source() == Some(source.as_str())
+                    && cells[0].copy_source().as_deref() == Some(source.as_str())
                 {
                     return;
                 }
@@ -414,11 +414,11 @@ impl Document {
         };
         if restore_markdown || (location.is_some() && line_starts.is_empty()) {
             // Coordinate links show source. Plain Markdown links restore rendering.
-            let source = source.to_owned();
+            let source = source.to_string();
             self.state = State::Loading(Instant::now());
             self.loaded(Ok(DocumentContent::Text(source)));
         } else {
-            *target = location.and_then(|location| source_target(source, line_starts, location));
+            *target = location.and_then(|location| source_target(&source, line_starts, location));
             if let Some(target) = target {
                 view.end_select_mode();
                 view.end_selection(cells);

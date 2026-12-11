@@ -670,6 +670,7 @@ pub struct Config {
 
     /// Optional override of model selection.
     pub model: Option<String>,
+    pub model_routing: codex_protocol::config_types::ModelRouting,
 
     /// Default Daybreak preference for new threads and non-interactive turns.
     pub daybreak_enabled: bool,
@@ -843,6 +844,11 @@ pub struct Config {
     ///
     /// If unset the feature is disabled.
     pub notify: Option<Vec<String>>,
+
+    /// Optional append-only plain-text transcript path for the interactive TUI.
+    /// The TUI replaces the merged value with its separately validated user or
+    /// explicit CLI value before constructing the chat widget.
+    pub plain_transcript: Option<AbsolutePathBuf>,
 
     /// TUI notification settings, including enabled events, delivery method, and focus condition.
     pub tui_notifications: TuiNotificationSettings,
@@ -2843,6 +2849,7 @@ impl EffectivePermissionSelection<'_> {
 #[derive(Default, Debug, Clone)]
 pub struct ConfigOverrides {
     pub model: Option<String>,
+    pub model_routing: Option<codex_protocol::config_types::ModelRouting>,
     pub review_model: Option<String>,
     pub cwd: Option<PathBuf>,
     pub approval_policy: Option<AskForApproval>,
@@ -3682,6 +3689,7 @@ impl Config {
         // Destructure ConfigOverrides fully to ensure all overrides are applied.
         let ConfigOverrides {
             model,
+            model_routing,
             review_model: override_review_model,
             cwd,
             approval_policy: approval_policy_override,
@@ -4472,6 +4480,15 @@ impl Config {
 
         let forced_login_method = cfg.forced_login_method;
 
+        let model_routing = model_routing.unwrap_or_else(|| {
+            if model.is_some() {
+                codex_protocol::config_types::ModelRouting::Fixed
+            } else {
+                cfg.model_routing.unwrap_or_default()
+            }
+        });
+        // The TUI resolves TaskDriven routes against the live catalog once it
+        // is available. Startup must not force a historical model name first.
         let model = model.or(cfg.model);
         let notices = cfg.notice.unwrap_or_default();
         let service_tier = match service_tier_override {
@@ -4854,6 +4871,7 @@ impl Config {
             plugins: cfg.plugins,
             prefer_mxc,
             model,
+            model_routing,
             daybreak_enabled: cfg.daybreak.unwrap_or(false),
             service_tier,
             review_model,
@@ -4891,6 +4909,7 @@ impl Config {
                 .filter(|reviewer| *reviewer != constrained_approvals_reviewer.value()),
             enforce_residency: enforce_residency.value,
             notify: cfg.notify,
+            plain_transcript: cfg.plain_transcript,
             base_instructions,
             base_instructions_provenance,
             personality,
@@ -5605,6 +5624,10 @@ mod config_fixture;
 #[cfg(test)]
 #[path = "agent_config_tests.rs"]
 mod agent_config_tests;
+
+#[cfg(test)]
+#[path = "model_routing_tests.rs"]
+mod model_routing_tests;
 
 #[cfg(test)]
 #[path = "config_loader_tests.rs"]

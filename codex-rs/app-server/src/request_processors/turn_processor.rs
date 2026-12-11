@@ -352,6 +352,7 @@ impl TurnRequestProcessor {
             Op::TurnSettings {
                 turn_id: params.turn_id,
                 update: TurnSettingsUpdate {
+                    model_routing: params.model_routing,
                     request_country: None,
                     approvals_reviewer: params
                         .approvals_reviewer

@@ -826,7 +826,12 @@ impl ChatWidget {
                     from_replay,
                 );
             }
-            ThreadItemPayload::Plan { text, .. } => self.on_plan_item_completed(text),
+            ThreadItemPayload::Plan { text, .. } => {
+                if !from_replay {
+                    self.record_plain_transcript_entry(PlainTranscriptRole::CodexPlan, &text);
+                }
+                self.on_plan_item_completed(text);
+            }
             ThreadItemPayload::Reasoning {
                 id,
                 summary,

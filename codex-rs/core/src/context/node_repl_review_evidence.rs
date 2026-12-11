@@ -7,9 +7,12 @@ pub use codex_guardian_reviewer::NodeReplReviewEvidence;
 
 use crate::session::turn_context::TurnContext;
 
-pub(crate) fn node_repl_review_evidence_mode(turn: &TurnContext) -> NodeReplReviewEvidenceMode {
+pub(crate) fn node_repl_review_evidence_mode(
+    turn: &TurnContext,
+    model_info: &codex_protocol::openai_models::ModelInfo,
+) -> NodeReplReviewEvidenceMode {
     let features = &turn.config.features;
-    if turn.model_info().computer_use_review_required()
+    if model_info.computer_use_review_required()
         || features.enabled(Feature::GuardianEnhancedNodeReplTranscripts)
             && features.enabled(Feature::GuardianNodeReplTranscriptImages)
     {

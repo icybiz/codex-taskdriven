@@ -5020,6 +5020,7 @@ async fn astra_async_compaction_keeps_work_added_after_its_snapshot(
             collaboration_mode: Some(CollaborationMode {
                 mode: ModeKind::Plan,
                 settings: Settings {
+                    model_routing: Default::default(),
                     model: "gpt-6-astra".to_string(),
                     reasoning_effort: None,
                     developer_instructions: Some(

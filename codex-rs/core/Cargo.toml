@@ -74,6 +74,7 @@ codex-skills-extension = { workspace = true }
 codex-state = { workspace = true }
 codex-statsig = { workspace = true }
 codex-terminal-detection = { workspace = true }
+codex-taskdriven = { workspace = true }
 codex-thread-store = { workspace = true }
 codex-tool-call-id = { workspace = true }
 codex-tools = { workspace = true }

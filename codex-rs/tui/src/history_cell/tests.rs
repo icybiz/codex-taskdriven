@@ -565,6 +565,9 @@ fn image_generation_call_renders_saved_path() {
 
 fn session_configured_event(model: &str) -> ThreadSessionState {
     ThreadSessionState {
+        active_model: None,
+        model_routing: Default::default(),
+        personality: None,
         read_only_history: false,
         thread_settings_confirmed: true,
         confirmed_permissions: None,

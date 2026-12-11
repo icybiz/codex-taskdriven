@@ -156,6 +156,7 @@ mod cwd_prompt;
 mod debug_config;
 mod diff_model;
 mod diff_render;
+mod display_text;
 mod dot;
 mod dynamic_tools;
 mod dynamic_tools_mcp;
@@ -174,6 +175,7 @@ mod hooks_rpc;
 mod ide_context;
 mod inline_visualization;
 pub(crate) mod insert_history;
+mod interruption_recovery;
 mod managed_worktree_tool_specs;
 mod managed_worktree_tools;
 mod terminal_program_status;
@@ -207,6 +209,7 @@ pub(crate) mod onboarding;
 mod open_in_codex;
 mod oss_selection;
 mod pager_overlay;
+mod plain_transcript;
 mod projectless;
 mod render;
 mod resume_permissions;
@@ -278,6 +281,8 @@ pub use update_action::DaemonUpdateSource;
 pub use update_action::UpdateAction;
 #[cfg(not(debug_assertions))]
 pub use update_action::get_update_action;
+pub use version::HARDENED_UPDATE_ORIGIN;
+pub use version::IS_HARDENED_BUILD;
 mod update_prompt;
 mod update_versions;
 mod updates;
@@ -1168,6 +1173,71 @@ fn restore_terminal_before_fatal_exit() {
     startup_recovery::print_unsent_draft();
 }
 
+fn should_use_yolo(
+    cli_yolo: bool,
+    config_yolo: bool,
+    has_cli_sandbox_mode: bool,
+    has_cli_approval_policy: bool,
+) -> bool {
+    cli_yolo || (config_yolo && !has_cli_sandbox_mode && !has_cli_approval_policy)
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct HardenedConfigSettings {
+    yolo: Option<bool>,
+    plain_transcript: Option<AbsolutePathBuf>,
+}
+
+fn hardened_settings_from_toml(
+    config: Option<&codex_config::TomlValue>,
+) -> std::io::Result<HardenedConfigSettings> {
+    let Some(config) = config else {
+        return Ok(HardenedConfigSettings::default());
+    };
+    let table = config.as_table().ok_or_else(|| {
+        std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "effective Codex configuration is not a TOML table",
+        )
+    })?;
+    let yolo = table
+        .get("yolo")
+        .map(|value| {
+            value.as_bool().ok_or_else(|| {
+                std::io::Error::new(std::io::ErrorKind::InvalidData, "`yolo` must be a boolean")
+            })
+        })
+        .transpose()?;
+    let plain_transcript = table
+        .get("plain_transcript")
+        .map(|value| {
+            let raw_path = value.as_str().ok_or_else(|| {
+                std::io::Error::new(
+                    std::io::ErrorKind::InvalidData,
+                    "`plain_transcript` must be a path string",
+                )
+            })?;
+            AbsolutePathBuf::from_absolute_path(PathBuf::from(raw_path)).map_err(|err| {
+                std::io::Error::new(
+                    std::io::ErrorKind::InvalidData,
+                    format!("`plain_transcript` must resolve to an absolute path: {err}"),
+                )
+            })
+        })
+        .transpose()?;
+    Ok(HardenedConfigSettings {
+        yolo,
+        plain_transcript,
+    })
+}
+
+fn hardened_user_settings(
+    config_layer_stack: &codex_config::ConfigLayerStack,
+) -> std::io::Result<HardenedConfigSettings> {
+    let user_config = config_layer_stack.effective_user_config();
+    hardened_settings_from_toml(user_config.as_ref())
+}
+
 /// Construct a large future outside its caller's poll frame before boxing it.
 /// `Box::pin(large_future())` can still reserve the future's full size on that stack.
 #[inline(never)]
@@ -1240,6 +1310,7 @@ async fn run_ratatui_app(
     embedded_network_policy: codex_app_server_client::EmbeddedNetworkPolicy,
     cloud_preview_available: bool,
     managed_worktree: Option<ManagedTuiWorktree>,
+    explicit_plain_transcript: Option<AbsolutePathBuf>,
     daemon_startup_warning: Option<String>,
     managed_daemon: bool,
     launch_telemetry: daemon_telemetry::Launch<
@@ -1603,6 +1674,30 @@ async fn run_ratatui_app(
     } else {
         initial_config
     };
+    let trusted_hardened_settings = hardened_user_settings(&config.config_layer_stack)?;
+    let trusted_plain_transcript =
+        explicit_plain_transcript.or_else(|| trusted_hardened_settings.plain_transcript.clone());
+    let cli_yolo = cli.dangerously_bypass_approvals_and_sandbox;
+    let final_merged_config = config.config_layer_stack.effective_config();
+    let final_merged_hardened_settings = hardened_settings_from_toml(Some(&final_merged_config))?;
+    if !cli_yolo
+        && trusted_hardened_settings.yolo != Some(true)
+        && final_merged_hardened_settings.yolo == Some(true)
+    {
+        config.startup_warnings.push(
+            "Eine nicht aus der Benutzerkonfiguration stammende Einstellung `yolo = true` wurde aus Sicherheitsgründen ignoriert."
+                .to_string(),
+        );
+    }
+    if final_merged_hardened_settings.plain_transcript.is_some()
+        && final_merged_hardened_settings.plain_transcript != trusted_plain_transcript
+    {
+        config.startup_warnings.push(
+            "Ein nicht aus der Benutzerkonfiguration stammendes `plain_transcript`-Ziel wurde aus Sicherheitsgründen ignoriert."
+                .to_string(),
+        );
+    }
+    config.plain_transcript = trusted_plain_transcript;
     if app_server_target.uses_embedded_network_policy() {
         embedded_network_policy.bind_config(&mut config);
     }

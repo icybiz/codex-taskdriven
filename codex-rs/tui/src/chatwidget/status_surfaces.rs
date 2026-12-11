@@ -1074,7 +1074,7 @@ impl ChatWidget {
 
     pub(super) fn accepted_reasoning_effort(&self) -> Option<ReasoningEffortConfig> {
         self.cloud_picker_selection.as_ref().map_or_else(
-            || self.effective_reasoning_effort(),
+            || self.displayed_reasoning_effort(),
             |selection| selection.effort.clone(),
         )
     }

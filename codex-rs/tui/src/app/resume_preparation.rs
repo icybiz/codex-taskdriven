@@ -12,6 +12,7 @@ use codex_app_server_client::CloudRecoveryRelease;
 use codex_app_server_client::TypedRequestError;
 use codex_app_server_protocol::ThreadItem;
 use std::io;
+use std::sync::Arc;
 use tokio_util::task::AbortOnDropHandle;
 
 /// Settings retained for a backend that is not currently displayed.
@@ -307,7 +308,7 @@ impl App {
         self.runtime_permission_profile_override = runtime.permission_profile;
     }
 
-    fn interrupted_replies(&self) -> impl Iterator<Item = ((&str, &str), &str)> {
+    fn interrupted_replies(&self) -> impl Iterator<Item = ((&str, &str), Arc<str>)> {
         self.transcript_cells.iter().filter_map(|cell| {
             let agent = cell
                 .as_any()
@@ -862,11 +863,11 @@ impl App {
             for turn in &mut thread.turns {
                 for item in &mut turn.items {
                     if let ThreadItemPayload::AgentMessage { id, text, .. } = &mut item.payload
-                        && let Some(&prior) = partials.get(&(turn.id.as_str(), id.as_str()))
+                        && let Some(prior) = partials.get(&(turn.id.as_str(), id.as_str()))
                     {
                         if item.completed_at_ms.is_none() && prior.starts_with(text.as_str()) {
-                            *text = prior.to_owned();
-                        } else if text.as_str() != prior
+                            *text = prior.to_string();
+                        } else if text.as_str() != prior.as_ref()
                             && (item.completed_at_ms.is_some()
                                 || (item.started_at_ms.is_none()
                                     && turn.status != TurnStatus::InProgress))

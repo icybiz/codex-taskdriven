@@ -4,6 +4,7 @@
 use super::markdown_render_cache::MarkdownRenderCache;
 use super::*;
 use crate::async_question_reply::AsyncQuestionReply;
+use crate::display_text::DisplayText;
 use crate::style::accent_color_on;
 use crate::style::history_prompt_style;
 use crate::terminal_hyperlinks::annotate_web_urls;
@@ -424,7 +425,7 @@ fn wrap_user_message(
 #[derive(Debug)]
 pub(crate) struct ReasoningSummaryCell {
     _header: String,
-    content: String,
+    content: DisplayText,
     /// Session cwd used to render local file links inside the reasoning body.
     cwd: PathBuf,
     transcript_only: bool,
@@ -433,8 +434,8 @@ pub(crate) struct ReasoningSummaryCell {
 }
 
 impl ReasoningSummaryCell {
-    pub(crate) fn markdown_source(&self) -> &str {
-        &self.content
+    pub(crate) fn markdown_source(&self) -> std::sync::Arc<str> {
+        self.content.read()
     }
 
     pub(crate) fn set_source_item_id(&mut self, id: String) {
@@ -454,7 +455,7 @@ impl ReasoningSummaryCell {
     pub(crate) fn new(header: String, content: String, cwd: &Path, transcript_only: bool) -> Self {
         Self {
             _header: header,
-            content,
+            content: content.into(),
             cwd: cwd.to_path_buf(),
             transcript_only,
             source_item_id: None,
@@ -463,7 +464,7 @@ impl ReasoningSummaryCell {
 
     fn lines(&self, width: u16) -> Vec<HyperlinkLine> {
         let lines = crate::markdown_render::render_markdown_lines_with_width_and_cwd(
-            &self.content,
+            &self.content.read(),
             crate::width::usable_content_width_u16(width, /*reserved_cols*/ 2),
             Some(self.cwd.as_path()),
         );
@@ -625,8 +626,8 @@ pub(crate) struct AgentMarkdownCell {
     pub(crate) interrupted_item: Option<(String, String)>,
     pub(crate) completed_item_id: Option<String>,
     pub(crate) phase: Option<codex_protocol::models::MessagePhase>,
-    markdown_source: String,
-    copy_source: Option<String>,
+    markdown_source: DisplayText,
+    copy_source: Option<DisplayText>,
     cwd: PathBuf,
     inline_visualization_context: Option<crate::inline_visualization::InlineVisualizationContext>,
     rendered_lines: Option<MarkdownRenderCache>,
@@ -648,8 +649,15 @@ impl AgentMarkdownCell {
     }
 
     pub(crate) fn with_copy_source(mut self, source: Option<String>) -> Self {
-        self.copy_source = source;
+        self.copy_source = source.map(DisplayText::from);
         self
+    }
+
+    pub(crate) fn source_len(&self) -> usize {
+        self.copy_source
+            .as_ref()
+            .unwrap_or(&self.markdown_source)
+            .len()
     }
 
     /// Create a finalized source-backed assistant message cell.
@@ -679,7 +687,7 @@ impl AgentMarkdownCell {
         Self {
             interrupted_item: None,
             completed_item_id: None,
-            markdown_source,
+            markdown_source: markdown_source.into(),
             copy_source: None,
             phase: None,
             cwd: cwd.to_path_buf(),
@@ -708,7 +716,7 @@ impl AgentMarkdownCell {
         questions: &[codex_protocol::items::AsyncUserInputQuestion],
     ) -> Self {
         self.question_titles =
-            super::async_questions::title_ranges(&self.markdown_source, questions);
+            super::async_questions::title_ranges(&self.markdown_source.read(), questions);
         self
     }
 
@@ -772,18 +780,15 @@ impl AgentMarkdownCell {
                     list_spacing,
                 )
             };
+            let source = self.markdown_source.read();
             let lines = if self.question_titles.is_empty() {
-                let mut lines = markdown(&self.markdown_source);
+                let mut lines = markdown(&source);
                 if self.spoken_artifacts {
                     super::spoken_artifacts::annotate_spoken_artifacts(&mut lines, &self.cwd);
                 }
                 prefix_hyperlink_lines(lines, "• ".dim(), "  ".into())
             } else {
-                super::async_questions::render(
-                    &self.markdown_source,
-                    &self.question_titles,
-                    markdown,
-                )
+                super::async_questions::render(&source, &self.question_titles, markdown)
             };
             let mut lines = normalize_whitespace_only_hyperlink_lines(lines);
             crate::terminal_hyperlinks::bidi::prepare_message(&mut lines);
@@ -799,8 +804,13 @@ impl AgentMarkdownCell {
 }
 
 impl HistoryCell for AgentMarkdownCell {
-    fn copy_source(&self) -> Option<&str> {
-        Some(self.copy_source.as_deref().unwrap_or(&self.markdown_source))
+    fn copy_source(&self) -> Option<std::sync::Arc<str>> {
+        Some(
+            self.copy_source
+                .as_ref()
+                .unwrap_or(&self.markdown_source)
+                .read(),
+        )
     }
 
     fn display_lines(&self, width: u16) -> Vec<Line<'static>> {
@@ -820,7 +830,7 @@ impl HistoryCell for AgentMarkdownCell {
     }
 
     fn raw_lines(&self) -> Vec<Line<'static>> {
-        raw_lines_from_source(&self.markdown_source)
+        raw_lines_from_source(&self.markdown_source.read())
     }
 
     fn has_stable_transcript_height(&self) -> bool {
