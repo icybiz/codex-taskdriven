@@ -1,3 +1,7 @@
+> This is the unofficial Codex TaskDriven derivative. See [fork features](docs/fork-features.md), [TaskDriven](docs/taskdriven.md), [modifications](MODIFICATIONS.md), and [license compliance](docs/license-compliance.md).
+
+Build base: OpenAI Codex 0.177.1. See [verification](docs/verification.md) for the tested scope.
+
 <p align="center"><strong>Codex CLI</strong> is a coding agent from OpenAI that runs locally on your computer.
 <p align="center">
   <img src="https://github.com/openai/codex/blob/main/.github/codex-cli-splash.png" alt="Codex CLI splash" width="80%" />
